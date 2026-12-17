@@ -1,5 +1,5 @@
 /**
- * OSM 원본(.osm.pbf)에서 편의점·마트·대형마트만 뽑아 data/osm-shops.json.gz로 둔다 (1단계: 카카오 가게 데이터와 비교용).
+ * OSM 원본(.osm.pbf)에서 편의점·마트·대형마트만 뽑아 server/seed/osm-shops.json.gz로 둔다 (git으로 서버에 올린다) (1단계: 카카오 가게 데이터와 비교용).
  * 원본은 직좌우 서버가 받아 둔 것을 같이 쓴다 (MAP_DATA_DIR/south-korea-latest.osm.pbf).
  *
  *   npm run osm:shops -w server                 # MAP_DATA_DIR(직좌우 data), 없으면 server/data의 원본
@@ -13,6 +13,7 @@ import path from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { createOSMStream } from 'osm-pbf-parser-node'
 import { DATA_DIR, MAP_DATA_DIR } from '../src/common/paths'
+import { dirname } from 'node:path'
 import { classifyOsm, OSM_SHOPS_FILE, type OsmShopRow } from '../src/features/defense/stores'
 
 const PBF_NAME = 'south-korea-latest.osm.pbf'
@@ -86,7 +87,7 @@ for await (const it of stream({ node: TAGS, way: TAGS, relation: false })) {
   }
 }
 
-await mkdir(DATA_DIR, { recursive: true })
+await mkdir(dirname(OSM_SHOPS_FILE), { recursive: true })
 await writeFile(OSM_SHOPS_FILE, gzipSync(JSON.stringify(rows)))
 const count = (k: string) => rows.filter((r) => r[0] === k).length
 log(`완료: ${OSM_SHOPS_FILE} — 편의점 ${count('small')}, 마트 ${count('mid')}, 대형마트 ${count('big')}`)

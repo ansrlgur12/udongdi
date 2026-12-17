@@ -106,16 +106,25 @@ export async function kakaoStores(center: LatLng, radiusM: number, key: string):
 /** [가게 크기, 위도, 경도, 이름, shop 태그] */
 export type OsmShopRow = [StoreKind, number, number, string, string]
 
-export const OSM_SHOPS_FILE = path.join(DATA_DIR, 'osm-shops.json.gz')
+/**
+ * OSM 가게 파일. 저장소에 같이 올리는 server/seed (서버가 OSM 원본을 못 받아서 PC에서 만들어 git으로 올린다)를 쓰고,
+ * server/data에 더 새 파일을 만들어 두었으면 그쪽을 먼저 쓴다
+ */
+export const OSM_SHOPS_FILE = path.resolve(import.meta.dirname, '../../../seed/osm-shops.json.gz')
+const OSM_SHOPS_LOCAL = path.join(DATA_DIR, 'osm-shops.json.gz')
 
 let osmShops: OsmShopRow[] | null | undefined
 
 async function loadOsmShops(): Promise<OsmShopRow[] | null> {
   if (osmShops !== undefined) return osmShops
-  try {
-    osmShops = JSON.parse(gunzipSync(await readFile(OSM_SHOPS_FILE)).toString('utf8')) as OsmShopRow[]
-  } catch {
-    osmShops = null
+  osmShops = null
+  for (const file of [OSM_SHOPS_LOCAL, OSM_SHOPS_FILE]) {
+    try {
+      osmShops = JSON.parse(gunzipSync(await readFile(file)).toString('utf8')) as OsmShopRow[]
+      break
+    } catch {
+      // 다음 후보
+    }
   }
   return osmShops
 }
