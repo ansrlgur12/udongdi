@@ -76,6 +76,11 @@
         }
       ]
     ],
-    "owner": "ansrlgur12"
+    "owner": "ansrlgur12",
+    "extra": {
+      "eas": {
+        "projectId": "a6955b0a-675d-4489-8852-1f1f5bd54fb8"
+      }
+    }
   }
 }
