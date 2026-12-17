@@ -1,11 +1,12 @@
 import { Router } from 'express'
-import { gunzipSync } from 'node:zlib'
+import { gunzipSync, gzipSync } from 'node:zlib'
 import { z } from 'zod'
 import { getRegion, inRegion, readTileGz } from './tile-store'
 import { parseTileKey } from '@udongdi/shared/geo'
 import { HttpError } from '../../common/http-error'
 import { terrainTile } from './terrain'
 import { checkSpot } from '../road/area'
+import { defenseMap } from '../defense/defense.service'
 
 export const mapRouter = Router()
 
@@ -55,4 +56,15 @@ mapRouter.get('/snap', async (req, res) => {
 mapRouter.get('/region', async (_req, res) => {
   res.set('Cache-Control', CACHE)
   res.json(await getRegion())
+})
+
+/**
+ * 1단계 지도 검증: 맵 중심 반경 안의 막기용 도로 그래프와 가게 (DefenseMap). 수백 KB라 gzip으로 보낸다
+ */
+mapRouter.get('/defense', async (req, res) => {
+  const at = latLngSchema.parse(req.query)
+  const body = JSON.stringify(await defenseMap(at))
+  res.type('application/json')
+  if (req.acceptsEncodings('gzip')) res.set('Content-Encoding', 'gzip').send(gzipSync(body))
+  else res.send(body)
 })

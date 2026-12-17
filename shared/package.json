@@ -6,7 +6,8 @@
   "exports": {
     "./types": "./types/index.ts",
     "./config": "./config/index.ts",
-    "./geo": "./geo/index.ts"
+    "./geo": "./geo/index.ts",
+    "./defense": "./defense/index.ts"
   },
   "scripts": {
     "typecheck": "tsc -p ."

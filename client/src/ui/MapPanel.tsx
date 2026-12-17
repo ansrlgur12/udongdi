@@ -16,7 +16,7 @@ const RADIUS = 26
 export function MapPanel() {
   const insets = useSafeAreaInsets()
   const center = useGame((s) => s.center)
-  const { backToPick, setScreen } = useGame()
+  const { backToPick, setScreen, openVerify } = useGame()
 
   return (
     <View style={[styles.panel, { marginBottom: -insets.bottom, paddingBottom: 12 + insets.bottom }]}>
@@ -35,6 +35,8 @@ export function MapPanel() {
         </View>
       </View>
       <Text style={styles.soon}>여기서 본진을 점령하고 길목을 막는 게임이 곧 붙어요</Text>
+      {/* 1단계 지도 검증 (개발용). 출시 전에 뺀다 */}
+      <GameButton label="길 막기 검증 (개발용)" color="purple" size="sm" onPress={() => (playEffect('tap'), openVerify())} />
       <View style={styles.row}>
         <GameButton style={styles.half} label="다른 곳 고르기" color="white" size="sm" icon={<Icon name="map" size={24} />} onPress={() => (playEffect('tap'), backToPick())} />
         <GameButton style={styles.half} label="메뉴로" color="navy" size="sm" onPress={() => (playEffect('tap'), setScreen('menu'))} />

@@ -17,6 +17,7 @@ import { SeoulTower } from './SeoulTower'
 import { FlagMarker } from './FlagMarker'
 import { FollowCamera } from './FollowCamera'
 import { PickerBridge } from './PickerBridge'
+import { DefenseOverlay } from './DefenseOverlay'
 import { CAMERA_FOV_DEG, type CameraRig } from './cameraRig'
 import type { ScenePicker } from './scenePicker'
 import { bootStep } from '../lib/crashReport'
@@ -133,7 +134,7 @@ const MapLayers = memo(function MapLayers({ rig }: { rig: CameraRig }) {
 /** 고른 동네의 맵 중심 깃발 (위치를 고른 뒤 3D 지도에서) */
 const CenterFlag = memo(function CenterFlag({ rig }: { rig: CameraRig }) {
   const status = useGame((s) => s.status)
-  if (status !== 'map') return null
+  if (status !== 'map' && status !== 'verify') return null
   return <FlagMarker point={ORIGIN_POINT} color="#e5484d" rig={rig} />
 })
 
@@ -165,6 +166,7 @@ export const RoadScene = memo(function RoadScene({ rig, picker, active }: Props)
 
       <MapLayers rig={rig} />
       <CenterFlag rig={rig} />
+      <DefenseOverlay rig={rig} />
 
       <TileStreamer rig={rig} />
       <FollowCamera target={focusTarget} rig={rig} />

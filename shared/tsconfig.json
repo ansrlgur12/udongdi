@@ -1,4 +1,4 @@
 {
   "extends": "../tsconfig.base.json",
-  "include": ["types", "config", "geo"]
+  "include": ["types", "config", "geo", "defense"]
 }

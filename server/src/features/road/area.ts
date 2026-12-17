@@ -9,7 +9,7 @@ import { distance, project } from './geo'
 type Segment = [NodeId, NodeId, string]
 
 /** 도로 타일들을 읽어 origin 기준 좌표로 positions·segments에 더한다. 본토와 안 이어진 노드는 off에 */
-async function readTiles(keys: string[], origin: LatLng, positions: Map<NodeId, Vec2>, segments: Segment[], off: Set<NodeId>) {
+export async function readRoadTiles(keys: string[], origin: LatLng, positions: Map<NodeId, Vec2>, segments: Segment[], off: Set<NodeId>) {
   const tiles = await Promise.all(keys.map(readRoadTile))
   tiles.forEach((tile, i) => {
     if (!tile) return
@@ -28,7 +28,7 @@ async function readTiles(keys: string[], origin: LatLng, positions: Map<NodeId, 
 /**
  * 맵 중심 주변의 도로 그래프 (직좌우에서 가져온 것). 처음에는 중심 주변만 읽고,
  * 읽어 둔 범위의 가장자리를 쓰게 되면 ensureAround로 더 넓힌다.
- * 1단계에서 이것을 바탕으로 "반경 2km 막기용 도로 그래프"(걷는 길 빼기, 겹친 선 합치기)를 만든다.
+ * 막기용 그래프(걷는 길 뺀 반경 2km)는 features/defense가 같은 타일로 따로 만든다.
  */
 export class RoadArea {
   graph: RoadGraph
@@ -55,7 +55,7 @@ export class RoadArea {
     const center = unproject(point, this.origin)
     if (tilesAround(center, ROAD_GRAPH_MARGIN_M).every((k) => this.loaded.has(k))) return false
     const keys = tilesAround(center, ROAD_GRAPH_RADIUS_M).filter((k) => !this.loaded.has(k))
-    await readTiles(keys, this.origin, this.positions, this.segments, this.off)
+    await readRoadTiles(keys, this.origin, this.positions, this.segments, this.off)
     for (const k of keys) this.loaded.add(k)
     this.graph = buildGraphFromSegments(this.positions, this.segments, this.origin)
     return true
@@ -70,7 +70,7 @@ async function snapNear(latLng: LatLng, origin: LatLng): Promise<{ point: Vec2 }
   const positions = new Map<NodeId, Vec2>()
   const segments: Segment[] = []
   const off = new Set<NodeId>()
-  await readTiles(tilesAround(latLng, SNAP_RADIUS_M), origin, positions, segments, off)
+  await readRoadTiles(tilesAround(latLng, SNAP_RADIUS_M), origin, positions, segments, off)
   const graph = buildGraphFromSegments(positions, segments, origin)
   const target = project(latLng, origin)
   const near = (id: NodeId | undefined) => id !== undefined && distance(graph.nodes.get(id)!, target) <= SNAP_RADIUS_M
