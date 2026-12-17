@@ -10,11 +10,12 @@ import { Platform } from 'react-native'
  */
 type Placement = 'rewarded' | 'interstitial'
 
+// 우동디용 광고 단위를 아직 만들지 않아 비워 둔다 (8단계에서 채운다). 비어 있으면 출시 빌드도 테스트 광고를 쓴다
 const REAL: Record<Placement, { android: string; ios: string }> = {
-  // 결과 화면 2배 받기, 미션 "광고 1번 보기"
-  rewarded: { android: 'ca-app-pub-6008995921018192/5368519234', ios: 'ca-app-pub-6008995921018192/2380741319' },
-  // 혼자서 플레이가 끝나고 결과 화면을 떠날 때
-  interstitial: { android: 'ca-app-pub-6008995921018192/3502251294', ios: 'ca-app-pub-6008995921018192/5684214000' },
+  // 판 보상 2배 받기, 미션 "광고 1번 보기"
+  rewarded: { android: '', ios: '' },
+  // 한 판이 끝나고 결과 화면을 떠날 때
+  interstitial: { android: '', ios: '' },
 }
 
 /** 출시 빌드인지. EXPO_PUBLIC_ 변수는 빌드할 때 코드에 박힌다 */

@@ -1,10 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import type { LatLng } from '@jikjwau/shared/types'
+import type { LatLng } from '@udongdi/shared/types'
 
 /**
- * 최근에 출발지·도착지로 고른 곳. 기기에만 저장한다 (검색 창을 열면 바로 보여 준다).
+ * 최근에 맵 중심으로 고르거나 검색한 곳. 기기에만 저장한다 (검색 창을 열면 바로 보여 준다).
  */
-const KEY = 'jikjwau.recentPlaces.v1'
+const KEY = 'udongdi.recentPlaces.v1'
 const MAX = 12
 
 export interface RecentPlace {

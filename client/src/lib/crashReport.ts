@@ -13,8 +13,8 @@ import { Platform } from 'react-native'
  * index.ts에서 가장 먼저 불러온다. 불러오는 순간 설치된다 (다른 모듈을 불러오다 죽어도 잡히게).
  */
 
-const ERROR_KEY = 'jikjwau.crash.lastError.v1'
-const BOOT_KEY = 'jikjwau.crash.boot.v1'
+const ERROR_KEY = 'udongdi.crash.lastError.v1'
+const BOOT_KEY = 'udongdi.crash.boot.v1'
 /** 저장할 스택 길이 (화면에 보여 줄 만큼만) */
 const STACK_CHARS = 1500
 /** 앱이 꺼지기 전에 저장을 기다리는 최대 시간 */

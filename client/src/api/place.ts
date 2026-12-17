@@ -1,4 +1,4 @@
-import type { LatLng, PlaceResult, PlaceSearchResponse } from '@jikjwau/shared/types'
+import type { LatLng, PlaceResult, PlaceSearchResponse } from '@udongdi/shared/types'
 import { getJson } from './http'
 
 /** near를 주면 그 근처를 우선한다 */

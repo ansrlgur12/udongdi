@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { gunzipSync } from 'node:zlib'
 import { z } from 'zod'
 import { getRegion, inRegion, readTileGz } from './tile-store'
-import { parseTileKey } from '@jikjwau/shared/geo'
+import { parseTileKey } from '@udongdi/shared/geo'
 import { HttpError } from '../../common/http-error'
 import { terrainTile } from './terrain'
 import { checkSpot } from '../road/area'
@@ -45,7 +45,7 @@ mapRouter.get('/terrain/:key', async (req, res) => {
 
 const latLngSchema = z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) })
 
-/** 출발지·목적지 확인: 가장 가까운 (본토와 이어진) 길. 없으면 { road: null, reason } */
+/** 맵 중심으로 고른 곳 확인: 가장 가까운 (본토와 이어진) 길. 없으면 { road: null, reason } */
 mapRouter.get('/snap', async (req, res) => {
   const at = latLngSchema.parse(req.query)
   res.json(await checkSpot(at))

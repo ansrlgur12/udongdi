@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react'
 import { BufferAttribute, BufferGeometry, DoubleSide, MeshLambertMaterial } from 'three'
-import type { NodeId, Vec2 } from '@jikjwau/shared/types'
+import type { NodeId, Vec2 } from '@udongdi/shared/types'
 import type { CameraRig } from './cameraRig'
 import { HideWhenFar } from './Lod'
 import { heightAt } from './terrain'

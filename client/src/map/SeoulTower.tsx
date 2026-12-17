@@ -1,8 +1,8 @@
 import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber/native'
 import type { Group } from 'three'
-import type { LatLng } from '@jikjwau/shared/types'
-import { project } from '@jikjwau/shared/geo'
+import type { LatLng } from '@udongdi/shared/types'
+import { project } from '@udongdi/shared/geo'
 import { useMapTiles } from '../store/mapTiles'
 import { nightMaterials } from './daylight'
 import { hasTerrain, terrainHeightAt } from './terrain'
@@ -11,7 +11,7 @@ import { hasTerrain, terrainHeightAt } from './terrain'
 const TOWER_LATLNG: LatLng = { lat: 37.55119, lng: 126.98823 }
 /** 땅 높이를 아직 모를 때 쓰는 탑 바닥 해발(m) */
 const DEFAULT_BASE_M = 243
-/** 출발지에서 이보다 멀면 그리지 않는다 */
+/** 맵 중심에서 이보다 멀면 그리지 않는다 */
 const MAX_DISTANCE_M = 8000
 
 const WHITE = '#eef1f4'

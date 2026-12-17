@@ -1,14 +1,14 @@
 {
   "expo": {
-    "name": "직좌우",
-    "slug": "jikjwau",
-    "version": "1.0.1",
+    "name": "우동디: 우리동네디펜스",
+    "slug": "udongdi",
+    "version": "0.1.0",
     "orientation": "default",
     "icon": "./assets/app/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "site.kihyuk.jjw",
+      "bundleIdentifier": "site.kihyuk.udongdi",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "CFBundleDevelopmentRegion": "ko",
@@ -18,8 +18,7 @@
       }
     },
     "android": {
-      "package": "site.kihyuk.jjw",
-      "googleServicesFile": "./google-services.json",
+      "package": "site.kihyuk.udongdi",
       "adaptiveIcon": {
         "backgroundColor": "#3d9be9",
         "foregroundImage": "./assets/app/adaptive-foreground.png",
@@ -48,17 +47,9 @@
         }
       ],
       [
-        "expo-notifications",
-        {
-          "icon": "./assets/app/notification-icon.png",
-          "color": "#1f99fc",
-          "defaultChannel": "game"
-        }
-      ],
-      [
         "expo-location",
         {
-          "locationWhenInUsePermission": "지금 있는 곳을 출발지로 정하려고 위치를 사용해요."
+          "locationWhenInUsePermission": "지금 있는 동네를 맵으로 고르려고 위치를 사용해요."
         }
       ],
       [
@@ -85,11 +76,6 @@
         }
       ]
     ],
-    "extra": {
-      "eas": {
-        "projectId": "0d20df2f-0d83-49a0-ab56-4ae12ed21b9a"
-      }
-    },
     "owner": "ansrlgur12"
   }
 }

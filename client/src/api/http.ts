@@ -1,7 +1,7 @@
 import Constants from 'expo-constants'
 import { loadIdentity } from '../lib/identity'
 
-const DEV_SERVER_PORT = 4000
+const DEV_SERVER_PORT = 4001
 
 function resolveBaseUrl(): string {
   const fromEnv = process.env.EXPO_PUBLIC_API_URL

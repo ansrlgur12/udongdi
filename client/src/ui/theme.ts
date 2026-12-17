@@ -42,3 +42,6 @@ export const CARD = {
   borderWidth: BORDER,
   borderColor: INK,
 } as const
+
+/** 밤 하늘 배경 (로딩·메뉴 그림이 오기 전까지 쓰는 단색) */
+export const NIGHT_BG = '#141a33'

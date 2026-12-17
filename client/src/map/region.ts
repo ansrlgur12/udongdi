@@ -1,5 +1,5 @@
-import type { LatLng } from '@jikjwau/shared/types'
-import { parseTileKey, tileRowCol } from '@jikjwau/shared/geo'
+import type { LatLng } from '@udongdi/shared/types'
+import { parseTileKey, tileRowCol } from '@udongdi/shared/geo'
 import { fetchRegion } from '../api/map'
 
 /**

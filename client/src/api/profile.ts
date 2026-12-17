@@ -1,4 +1,4 @@
-import type { AdRewardRequest, Outfit, ProfileView, RewardResult } from '@jikjwau/shared/types'
+import type { AdRewardRequest, ProfileView, RewardResult } from '@udongdi/shared/types'
 import { getJson, postJson } from './http'
 
 export function fetchProfile(playerId: string) {
@@ -11,14 +11,6 @@ export function attend(playerId: string) {
 
 export function claimMission(playerId: string, missionId: string) {
   return postJson<RewardResult>('/profile/claim', { playerId, missionId })
-}
-
-export function buyItem(playerId: string, itemId: string) {
-  return postJson<ProfileView>('/profile/buy', { playerId, itemId })
-}
-
-export function equipOutfit(playerId: string, outfit: Outfit) {
-  return postJson<ProfileView>('/profile/equip', { playerId, outfit })
 }
 
 /** 보상형 광고를 끝까지 본 뒤: 그 판 보상 2배 또는 미션용 시청 */

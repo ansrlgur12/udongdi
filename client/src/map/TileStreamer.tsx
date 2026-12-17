@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useFrame } from '@react-three/fiber/native'
-import { MAP_DETAIL_MAX_CAMERA_DISTANCE_M, MAP_FAR_RADIUS_MAX_M, MAP_LOAD_RADIUS_M, MAP_LOAD_RADIUS_MAX_M } from '@jikjwau/shared/config'
+import { MAP_DETAIL_MAX_CAMERA_DISTANCE_M, MAP_FAR_RADIUS_MAX_M, MAP_LOAD_RADIUS_M, MAP_LOAD_RADIUS_MAX_M } from '@udongdi/shared/config'
 import { useMapTiles } from '../store/mapTiles'
 import { clamp, type CameraRig } from './cameraRig'
 

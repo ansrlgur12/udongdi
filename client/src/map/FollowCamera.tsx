@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber/native'
 import { Fog, Vector3 } from 'three'
-import { unproject } from '@jikjwau/shared/geo'
+import { unproject } from '@udongdi/shared/geo'
 import { useMapTiles } from '../store/mapTiles'
 import type { CameraRig } from './cameraRig'
 import { inRegionLatLng } from './region'

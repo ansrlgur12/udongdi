@@ -13,7 +13,7 @@ const path = require('node:path')
 const { withDangerousMod, withGradleProperties } = require('expo/config-plugins')
 
 const MINIFY_KEY = 'android.enableMinifyInReleaseBuilds'
-const KEEP_MARK = '# jikjwau: expo-gl'
+const KEEP_MARK = '# udongdi: expo-gl'
 const KEEP_RULES = `
 ${KEEP_MARK} (C++에서 이름으로 부르는 클래스·메서드를 지킨다)
 -keep class expo.modules.gl.** { *; }

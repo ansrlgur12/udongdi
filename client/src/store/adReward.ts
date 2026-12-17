@@ -1,12 +1,12 @@
 import { create } from 'zustand'
-import type { AdRewardRequest } from '@jikjwau/shared/types'
+import type { AdRewardRequest } from '@udongdi/shared/types'
 import { adReward } from '../api/profile'
 import { watchRewarded, type RewardedResult } from '../lib/ads'
 import { useGame } from './game'
 import { useProfile } from './profile'
 
 /**
- * 보상형 광고를 보고 코인 받기: 결과 화면 2배, 미션 "광고 1번 보기".
+ * 보상형 광고를 보고 코인 받기: 판 보상 2배, 미션 "광고 1번 보기".
  * 광고를 끝까지 보면 서버에 알리고, 서버가 코인·미션을 계산해 돌려준 프로필로 바꾼다.
  */
 interface AdRewardState {
@@ -77,6 +77,3 @@ export const useAdReward = create<AdRewardState>((set, get) => {
 })
 
 // 새 판을 시작하거나 방을 나가면 지난 결과 화면의 메시지는 지운다
-useGame.subscribe((s, prev) => {
-  if (s.status !== prev.status && s.status !== 'ended') useAdReward.setState({ error: undefined })
-})

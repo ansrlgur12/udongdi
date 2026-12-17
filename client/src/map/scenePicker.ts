@@ -1,5 +1,5 @@
 import { Plane, Raycaster, Vector2, Vector3, type Camera } from 'three'
-import type { Vec2 } from '@jikjwau/shared/types'
+import type { Vec2 } from '@udongdi/shared/types'
 import { heightAt } from './terrain'
 
 /**

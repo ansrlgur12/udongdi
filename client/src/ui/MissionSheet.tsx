@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native'
-import { ATTENDANCE_REWARDS, MISSIONS } from '@jikjwau/shared/config'
-import type { MissionDef } from '@jikjwau/shared/types'
+import { ATTENDANCE_REWARDS, MISSIONS } from '@udongdi/shared/config'
+import type { MissionDef } from '@udongdi/shared/types'
 import { useProfile } from '../store/profile'
 import { useAdReward } from '../store/adReward'
 import { adsAvailable } from '../lib/ads'
@@ -205,7 +205,7 @@ export function MissionSheet({ onClose }: { onClose: () => void }) {
           ))}
         </Panel>
 
-        <Text style={styles.note}>게임 시간과 가위바위보는 직접 낸 것만 세요. 판을 끝까지 하면 코인을 받고, 결과 화면에서 광고를 보면 2배로 받아요 (포기하면 없음).</Text>
+        <Text style={styles.note}>미션 보상은 연구소 돈으로 받아요. 판 보상과 미션 내용은 게임 규칙이 붙으면 다시 정해요.</Text>
       </View>
     </View>
   )
