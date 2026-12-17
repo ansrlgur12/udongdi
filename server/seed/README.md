@@ -9,3 +9,11 @@
   ```
 
   © OpenStreetMap contributors (ODbL)
+
+- `sbiz-shops.json.gz`: 소상공인시장진흥공단 상가(상권)정보에서 뽑은 편의점·마트·대형마트 (게임 가게 1순위 후보). 공공데이터포털(data.go.kr/data/15083033)에서 받은 zip을 PC에서 돌린다.
+
+  ```
+  npm run sbiz:shops -w server -- <받은 zip, 압축 푼 폴더, 또는 csv>
+  ```
+
+  출처: 소상공인시장진흥공단, 공공데이터포털

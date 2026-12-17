@@ -14,7 +14,7 @@ import { gzipSync } from 'node:zlib'
 import { createOSMStream } from 'osm-pbf-parser-node'
 import { DATA_DIR, MAP_DATA_DIR } from '../src/common/paths'
 import { dirname } from 'node:path'
-import { classifyOsm, OSM_SHOPS_FILE, type OsmShopRow } from '../src/features/defense/stores'
+import { classifyOsm, OSM_SHOPS_FILE, type ShopRow } from '../src/features/defense/stores'
 
 const PBF_NAME = 'south-korea-latest.osm.pbf'
 /** 원본: 인자로 준 경로, 없으면 MAP_DATA_DIR(직좌우 data), 거기도 없으면 server/data */
@@ -56,7 +56,7 @@ log(`가게 윤곽 노드 ${needed.size}개`)
 
 // 2) 노드 좌표와 가게 점, 그다음 가게 윤곽
 const coords = new Map<number, [number, number]>()
-const rows: OsmShopRow[] = []
+const rows: ShopRow[] = []
 const push = (tags: Record<string, string>, lat: number, lng: number, area: number) => {
   const kind = classifyOsm(tags, area)
   if (kind) rows.push([kind, Math.round(lat * 1e6) / 1e6, Math.round(lng * 1e6) / 1e6, tags.name ?? '', tags.shop])

@@ -6,7 +6,7 @@ import { HttpError } from '../../common/http-error'
 import { assertTilesReady, latLngInRegion, readTileGz } from '../map/tile-store'
 import { readRoadTiles } from '../road/area'
 import { buildDefenseGraph } from './defense-graph'
-import { kakaoStores, osmStores, type StoreSpot } from './stores'
+import { fileStores, kakaoStores, type StoreSpot } from './stores'
 
 /** 가게 좌표에서 이보다 먼 건물에는 붙이지 않는다 */
 const BUILDING_SNAP_M = 30
@@ -20,7 +20,9 @@ const CACHE_SIZE = 20
 interface AreaBase {
   graph: ReturnType<typeof buildDefenseGraph>
   buildings: Building[]
+  /** 파일에서 읽은 가게 (OSM, 상가정보). 파일이 없으면 null */
   osm: DefenseStore[] | null
+  sbiz: DefenseStore[] | null
 }
 
 const cache = new Map<string, { at: number; base: AreaBase }>()
@@ -102,7 +104,7 @@ export function attachBuilding(buildings: Building[], p: Vec2): DefenseStore['bu
 }
 
 /**
- * 1단계 지도 검증용: 맵 중심 반경 DEFENSE_RADIUS_M 안의 막기용 도로 그래프와 가게 (카카오·OSM 둘 다, 비교용).
+ * 1단계 지도 검증용: 맵 중심 반경 DEFENSE_RADIUS_M 안의 막기용 도로 그래프와 가게 (카카오·OSM·상가정보, 비교용).
  */
 function toStore(s: StoreSpot, center: LatLng, buildings: Building[]): DefenseStore {
   const p = project(s, center)
@@ -128,17 +130,15 @@ async function areaBase(center: LatLng, radius: number): Promise<AreaBase> {
   await readRoadTiles(keys, center, positions, segments, new Set())
   const graph = buildDefenseGraph(positions, segments, radius)
   const buildings = await readBuildings(keys, center)
-  const osmSpots = await osmStores(center, radius)
-  const osm = osmSpots ? osmSpots.map((s) => toStore(s, center, buildings)) : null
-
-  const base: AreaBase = { graph, buildings, osm }
+  const fromFile = async (source: 'osm' | 'sbiz') => (await fileStores(source, center, radius))?.map((s) => toStore(s, center, buildings)) ?? null
+  const base: AreaBase = { graph, buildings, osm: await fromFile('osm'), sbiz: await fromFile('sbiz') }
   cache.set(cacheKey, { at: Date.now(), base })
   if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!)
   return base
 }
 
 /**
- * 1단계 지도 검증용: 맵 중심 반경 DEFENSE_RADIUS_M 안의 막기용 도로 그래프와 가게 (카카오·OSM 둘 다, 비교용).
+ * 1단계 지도 검증용: 맵 중심 반경 DEFENSE_RADIUS_M 안의 막기용 도로 그래프와 가게 (카카오·OSM·상가정보, 비교용).
  */
 export async function defenseMap(center: LatLng): Promise<DefenseMap> {
   await assertTilesReady()
@@ -161,7 +161,9 @@ export async function defenseMap(center: LatLng): Promise<DefenseMap> {
     notes.push('서버에 KAKAO_REST_API_KEY가 없어 카카오 가게를 못 찾았어요')
   }
   if (base.osm) stores.push(...base.osm)
-  else notes.push('OSM 가게 파일이 없어요 (서버에서 npm run osm:shops -w server)')
+  else notes.push('OSM 가게 파일이 없어요 (npm run osm:shops -w server)')
+  if (base.sbiz) stores.push(...base.sbiz)
+  else notes.push('상가정보 가게 파일이 없어요 (npm run sbiz:shops -w server)')
 
   return { origin: center, radiusM: radius, ...base.graph, stores, notes }
 }

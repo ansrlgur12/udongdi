@@ -1,14 +1,14 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { gunzipSync } from 'node:zlib'
-import type { LatLng, StoreKind } from '@udongdi/shared/types'
+import type { LatLng, StoreKind, StoreSource } from '@udongdi/shared/types'
 import { DATA_DIR } from '../../common/paths'
 import { fetchJson } from '../place/place.service'
 import { distance, project } from '../road/geo'
 
 /** 가게 하나 (건물에 붙이기 전). 좌표는 위경도 */
 export interface StoreSpot {
-  source: 'kakao' | 'osm'
+  source: StoreSource
   kind: StoreKind
   name: string
   category: string
@@ -101,44 +101,48 @@ export async function kakaoStores(center: LatLng, radiusM: number, key: string):
   return { stores, calls: calls.n }
 }
 
-// ── OSM (scripts/build-shops.ts가 만든 파일) ─────────────────────
+// ── 가게 파일 (OSM: scripts/build-shops.ts, 소상공인 상가정보: scripts/build-sbiz.ts) ──
 
-/** [가게 크기, 위도, 경도, 이름, shop 태그] */
-export type OsmShopRow = [StoreKind, number, number, string, string]
+/** [가게 크기, 위도, 경도, 이름, 분류] */
+export type ShopRow = [StoreKind, number, number, string, string]
 
 /**
- * OSM 가게 파일. 저장소에 같이 올리는 server/seed (서버가 OSM 원본을 못 받아서 PC에서 만들어 git으로 올린다)를 쓰고,
+ * 가게 파일. 저장소에 같이 올리는 server/seed (서버가 원본을 못 받아서 PC에서 만들어 git으로 올린다)를 쓰고,
  * server/data에 더 새 파일을 만들어 두었으면 그쪽을 먼저 쓴다
  */
-export const OSM_SHOPS_FILE = path.resolve(import.meta.dirname, '../../../seed/osm-shops.json.gz')
-const OSM_SHOPS_LOCAL = path.join(DATA_DIR, 'osm-shops.json.gz')
+const SEED_DIR = path.resolve(import.meta.dirname, '../../../seed')
+export const SHOP_FILES = { osm: 'osm-shops.json.gz', sbiz: 'sbiz-shops.json.gz' } as const
+export type ShopFileSource = keyof typeof SHOP_FILES
+export const OSM_SHOPS_FILE = path.join(SEED_DIR, SHOP_FILES.osm)
+export const SBIZ_SHOPS_FILE = path.join(SEED_DIR, SHOP_FILES.sbiz)
 
-let osmShops: OsmShopRow[] | null | undefined
+const loaded = new Map<ShopFileSource, ShopRow[] | null>()
 
-async function loadOsmShops(): Promise<OsmShopRow[] | null> {
-  if (osmShops !== undefined) return osmShops
-  osmShops = null
-  for (const file of [OSM_SHOPS_LOCAL, OSM_SHOPS_FILE]) {
+async function loadShops(source: ShopFileSource): Promise<ShopRow[] | null> {
+  if (loaded.has(source)) return loaded.get(source)!
+  let rows: ShopRow[] | null = null
+  for (const file of [path.join(DATA_DIR, SHOP_FILES[source]), path.join(SEED_DIR, SHOP_FILES[source])]) {
     try {
-      osmShops = JSON.parse(gunzipSync(await readFile(file)).toString('utf8')) as OsmShopRow[]
+      rows = JSON.parse(gunzipSync(await readFile(file)).toString('utf8')) as ShopRow[]
       break
     } catch {
       // 다음 후보
     }
   }
-  return osmShops
+  loaded.set(source, rows)
+  return rows
 }
 
-/** 반경 안 OSM 가게. 파일이 없으면 null */
-export async function osmStores(center: LatLng, radiusM: number): Promise<StoreSpot[] | null> {
-  const rows = await loadOsmShops()
+/** 반경 안 가게 (파일에서). 파일이 없으면 null */
+export async function fileStores(source: ShopFileSource, center: LatLng, radiusM: number): Promise<StoreSpot[] | null> {
+  const rows = await loadShops(source)
   if (!rows) return null
   const dLat = radiusM / 111_320
   const out: StoreSpot[] = []
-  for (const [kind, lat, lng, name, shop] of rows) {
+  for (const [kind, lat, lng, name, category] of rows) {
     if (Math.abs(lat - center.lat) > dLat) continue
     if (distance({ x: 0, y: 0 }, project({ lat, lng }, center)) > radiusM) continue
-    out.push({ source: 'osm', kind, name, category: shop, lat, lng })
+    out.push({ source, kind, name, category, lat, lng })
   }
   return out
 }
@@ -160,5 +164,19 @@ export function classifyOsm(tags: Record<string, string>, areaM2: number): Store
     if (areaM2 >= 3000 || (BIG_NAME.test(name) && !SMALL_SUFFIX.test(name))) return 'big'
     return 'mid'
   }
+  return null
+}
+
+/**
+ * 소상공인 상가(상권)정보 한 줄을 가게 크기로. 가게가 아니면 null.
+ * 업종 이름(상권업종소분류명, 표준산업분류명)으로 고른다. 매장 넓이가 없어서 대형마트는 업종 이름이나 상호로 가른다.
+ */
+export function classifySbiz(r: { category: string; industry: string; name: string }): StoreKind | null {
+  const kinds = `${r.category} ${r.industry}`
+  if (kinds.includes('편의점')) return 'small'
+  // 이마트24가 슈퍼마켓으로 등록된 곳
+  if (kinds.includes('슈퍼마켓') && /이마트\s?24/.test(r.name)) return 'small'
+  if (/대형\s?마트|대형\s?종합\s?소매|창고형/.test(kinds)) return 'big'
+  if (kinds.includes('슈퍼마켓')) return BIG_NAME.test(r.name) && !SMALL_SUFFIX.test(r.name) ? 'big' : 'mid'
   return null
 }

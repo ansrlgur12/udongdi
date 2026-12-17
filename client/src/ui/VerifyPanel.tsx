@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import type { DefenseStore, StoreKind } from '@udongdi/shared/types'
+import type { DefenseStore, StoreKind, StoreSource } from '@udongdi/shared/types'
 import { useGame } from '../store/game'
 import { useDefense, type StoreFilter } from '../store/defense'
 import { EDGE_COLORS, STORE_COLORS } from '../map/DefenseOverlay'
@@ -10,11 +10,13 @@ import { GameButton } from './GameButton'
 import { BORDER, FONT, INK, LIP } from './theme'
 
 const RADIUS = 26
-/** 카카오 가게와 OSM 가게가 이만큼(m) 안이고 크기가 같으면 같은 가게로 본다 */
+/** 카카오 가게와 다른 출처 가게가 이만큼(m) 안이고 크기가 같으면 같은 가게로 본다 */
 const MATCH_M = 40
 
 const KIND_LABEL: Record<StoreKind, string> = { small: '편의점', mid: '마트', big: '대형마트' }
-const FILTER_LABEL: Record<StoreFilter, string> = { both: '가게: 둘 다', kakao: '가게: 카카오', osm: '가게: OSM', none: '가게: 끄기' }
+const SOURCE_LABEL: Record<StoreSource, string> = { kakao: '카카오', sbiz: '상가정보', osm: 'OSM' }
+const SOURCES: StoreSource[] = ['kakao', 'sbiz', 'osm']
+const FILTER_LABEL: Record<StoreFilter, string> = { all: '가게: 전부', kakao: '가게: 카카오', sbiz: '가게: 상가정보', osm: '가게: OSM', none: '가게: 끄기' }
 
 function countKinds(stores: DefenseStore[]) {
   const c: Record<StoreKind, number> = { small: 0, mid: 0, big: 0 }
@@ -24,7 +26,7 @@ function countKinds(stores: DefenseStore[]) {
 
 /**
  * 1단계 지도 검증 화면 아래 패널 (개발용). 길을 탭해 바리게이트를 놓고,
- * 외곽에서 맵 중심까지 몬스터가 닿는지와 동네 가게 수(카카오·OSM)를 본다
+ * 외곽에서 맵 중심까지 몬스터가 닿는지와 동네 가게 수(카카오·상가정보·OSM)를 본다
  */
 export function VerifyPanel() {
   const insets = useSafeAreaInsets()
@@ -33,10 +35,20 @@ export function VerifyPanel() {
 
   const stores = useMemo(() => {
     if (!map) return null
-    const kakao = map.stores.filter((s) => s.source === 'kakao')
-    const osm = map.stores.filter((s) => s.source === 'osm')
-    const matched = kakao.filter((k) => osm.some((o) => o.kind === k.kind && Math.hypot(o.x - k.x, o.y - k.y) <= MATCH_M)).length
-    return { kakao: countKinds(kakao), osm: countKinds(osm), kakaoTotal: kakao.length, osmTotal: osm.length, matched, noBuilding: map.stores.filter((s) => !s.building).length }
+    const bySource = (src: StoreSource) => map.stores.filter((s) => s.source === src)
+    const kakao = bySource('kakao')
+    /** 카카오 가게 중 이 출처에도 있는 수 */
+    const matched = (src: StoreSource) => {
+      const other = bySource(src)
+      return kakao.filter((k) => other.some((o) => o.kind === k.kind && Math.hypot(o.x - k.x, o.y - k.y) <= MATCH_M)).length
+    }
+    return {
+      lines: SOURCES.map((src) => ({ src, list: bySource(src) })),
+      kakaoTotal: kakao.length,
+      sbizMatched: matched('sbiz'),
+      osmMatched: matched('osm'),
+      noBuilding: map.stores.filter((s) => !s.building).length,
+    }
   }, [map])
 
   return (
@@ -66,10 +78,11 @@ export function VerifyPanel() {
           </View>
 
           <View style={styles.card}>
-            <StoreLine label="카카오" counts={stores.kakao} total={stores.kakaoTotal} />
-            <StoreLine label="OSM" counts={stores.osm} total={stores.osmTotal} />
+            {stores.lines.map(({ src, list }) => (
+              <StoreLine key={src} label={SOURCE_LABEL[src]} counts={countKinds(list)} total={list.length} />
+            ))}
             <Text style={styles.small}>
-              같은 가게(40m 안) {stores.matched}곳 · 건물 못 붙임 {stores.noBuilding}곳
+              카카오 {stores.kakaoTotal}곳 중 상가정보에도 {stores.sbizMatched} · OSM에도 {stores.osmMatched} (40m 안) · 건물 못 붙임 {stores.noBuilding}곳
             </Text>
             {map.notes.map((n) => (
               <Text key={n} style={styles.small}>

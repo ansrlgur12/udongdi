@@ -5,7 +5,7 @@ import { fetchDefenseMap } from '../api/map'
 
 /**
  * 1단계 지도 검증 (개발용 화면). 고른 동네의 막기용 도로 그래프를 받아,
- * 길을 탭해 바리게이트를 놓고 외곽에서 몬스터가 닿는 길을 색칠한다. 가게(카카오·OSM)도 같이 보여 준다.
+ * 길을 탭해 바리게이트를 놓고 외곽에서 몬스터가 닿는 길을 색칠한다. 가게(카카오·상가정보·OSM)도 같이 보여 준다.
  * 출시 전에 이 화면은 뺀다 (4단계부터 실제 게임 화면이 이 자리를 쓴다)
  */
 
@@ -13,8 +13,8 @@ import { fetchDefenseMap } from '../api/map'
 const REMOVE_RADIUS_M = 25
 
 /** 보여 줄 가게: 한쪽씩 보며 비교한다 */
-export type StoreFilter = StoreSource | 'both' | 'none'
-const NEXT_FILTER: Record<StoreFilter, StoreFilter> = { both: 'kakao', kakao: 'osm', osm: 'none', none: 'both' }
+export type StoreFilter = StoreSource | 'all' | 'none'
+const NEXT_FILTER: Record<StoreFilter, StoreFilter> = { all: 'kakao', kakao: 'sbiz', sbiz: 'osm', osm: 'none', none: 'all' }
 
 interface DefenseState {
   map: DefenseMap | null
@@ -43,7 +43,7 @@ export const useDefense = create<DefenseState>((set, get) => ({
   barricades: [],
   base: null,
   result: null,
-  storeFilter: 'both',
+  storeFilter: 'all',
 
   async load(center) {
     const current = get().map

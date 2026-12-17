@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { classifyKakao, classifyOsm } from './stores'
+import { classifyKakao, classifyOsm, classifySbiz } from './stores'
 import { attachBuilding } from './defense.service'
 
 describe('가게 크기 나누기', () => {
@@ -11,6 +11,17 @@ describe('가게 크기 나누기', () => {
     expect(classifyKakao({ category_group_code: '', category_name: '가정,생활 > 슈퍼마켓' })).toBe('mid')
     // 이름에 마트가 들어 있어도 가게가 아니면 뺀다
     expect(classifyKakao({ category_group_code: '', category_name: '가정,생활 > 생활용품점 > 휴대폰마트' })).toBeNull()
+  })
+
+  it('상가정보: 업종 이름과 상호로 가른다', () => {
+    const c = (category: string, industry: string, name: string) => classifySbiz({ category, industry, name })
+    expect(c('편의점', '체인화 편의점', 'GS25 상암점')).toBe('small')
+    expect(c('슈퍼마켓', '슈퍼마켓', '이마트24 상암점')).toBe('small')
+    expect(c('대형마트', '대형 종합 소매업', '하나로마트')).toBe('big')
+    expect(c('슈퍼마켓', '슈퍼마켓', '이마트 월계점')).toBe('big')
+    expect(c('슈퍼마켓', '슈퍼마켓', '이마트에브리데이')).toBe('mid')
+    expect(c('슈퍼마켓', '슈퍼마켓', '케이마트')).toBe('mid')
+    expect(c('휴대폰 소매업', '통신기기 소매업', '휴대폰마트')).toBeNull()
   })
 
   it('OSM: 넓이나 이름으로 대형마트를 가른다', () => {

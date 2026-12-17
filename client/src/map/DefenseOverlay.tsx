@@ -76,7 +76,7 @@ function storeGeometry(map: DefenseMap, filter: StoreFilter, kind: StoreKind, wi
   const out: BufferGeometry[] = []
   const flat: Array<[Vec2, Vec2]> = []
   for (const s of map.stores) {
-    if (s.kind !== kind || (filter !== 'both' && s.source !== filter)) continue
+    if (s.kind !== kind || (filter !== 'all' && s.source !== filter)) continue
     if (s.building) {
       const segs: Array<[Vec2, Vec2]> = []
       ringSegments(s.building.ring, segs)
