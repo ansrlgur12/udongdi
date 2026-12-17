@@ -167,7 +167,14 @@ export function classifyOsm(tags: Record<string, string>): SpotKind | null {
  * 소상공인 상가(상권)정보 한 줄을 가게 크기로. 가게가 아니면 null.
  * 업종 이름(상권업종소분류명, 표준산업분류명)으로 편의점/마트를 고른다.
  */
+/**
+ * 상가정보 업종(소분류)은 편의점·슈퍼마켓인데 표준산업분류가 가게가 아닌 줄 (무인 아이스크림·과자 할인점, 음식점, 중개업 등).
+ * 2026-09 전국 파일에서 많이 나온 것들
+ */
+const SBIZ_NOT_STORE = /빵류|과자류|음료\s?소매|음식점|숙박|중개업|장신구|의복|섬유/
+
 export function classifySbiz(r: { category: string; industry: string; name: string }): SpotKind | null {
+  if (SBIZ_NOT_STORE.test(r.industry)) return null
   const kinds = `${r.category} ${r.industry}`
   if (kinds.includes('편의점')) return 'small'
   // 이마트24가 슈퍼마켓으로 등록된 곳
