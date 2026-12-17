@@ -19,6 +19,8 @@ describe('가게 크기 나누기', () => {
     expect(classifyOsm({ shop: 'supermarket', name: '어느 마트' }, 5000)).toBe('big')
     expect(classifyOsm({ shop: 'supermarket', name: '홈플러스 강서점' }, 0)).toBe('big')
     expect(classifyOsm({ shop: 'supermarket', name: '홈플러스 익스프레스' }, 0)).toBe('mid')
+    expect(classifyOsm({ shop: 'supermarket', name: '농협하나로마트 OO점' }, 600)).toBe('mid')
+    expect(classifyOsm({ shop: 'supermarket', name: '농협하나로마트 OO점' }, 8000)).toBe('big')
     expect(classifyOsm({ shop: 'bakery' }, 0)).toBeNull()
   })
 })
