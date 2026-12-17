@@ -8,6 +8,7 @@ import { loadSounds } from '../lib/sound'
 import { bootStep } from '../lib/crashReport'
 import { Icon } from './Icon'
 import { OutlinedText } from './OutlinedText'
+import { TitleLogo } from './TitleLogo'
 import { BORDER, FONT, INK, NIGHT_BG, TEXT_STROKE } from './theme'
 
 /** 로딩 화면을 적어도 이만큼은 보여 준다 (타이틀이 나오고 막대가 차는 것까지) */
@@ -99,12 +100,7 @@ export function LoadingScreen({ onDone }: { onDone: () => void }) {
             },
           ]}
         >
-          <OutlinedText style={styles.title} stroke={4} depth={5} shadowColor="#000000">
-            우동디
-          </OutlinedText>
-          <OutlinedText style={styles.subtitle} stroke={TEXT_STROKE}>
-            우리동네디펜스
-          </OutlinedText>
+          <TitleLogo />
         </Animated.View>
 
         <View style={styles.barBlock}>
@@ -140,8 +136,6 @@ const styles = StyleSheet.create({
   root: { backgroundColor: NIGHT_BG, overflow: 'hidden' },
   center: { flex: 1, justifyContent: 'center', gap: 60, paddingBottom: 80 },
   titleBox: { alignItems: 'center', gap: 6 },
-  title: { fontFamily: FONT.title, fontSize: 72, color: '#ffda6b' },
-  subtitle: { fontFamily: FONT.title, fontSize: 26, color: '#ffffff' },
   barBlock: { marginHorizontal: 36, alignItems: 'center', gap: 6 },
   step: { fontFamily: FONT.body, color: '#fff', fontSize: 20 },
   bar: { alignSelf: 'stretch', height: 30, borderRadius: 15, backgroundColor: INK, borderWidth: BORDER, borderColor: '#fff', overflow: 'hidden', justifyContent: 'center' },
