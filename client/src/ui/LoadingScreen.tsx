@@ -154,7 +154,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: 'rgba(20,26,51,0.72)',
     borderRadius: 22,
     borderWidth: BORDER,
     borderColor: 'rgba(255,255,255,0.25)',
