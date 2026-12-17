@@ -9,7 +9,11 @@ import { Icon } from './Icon'
 import { SettingsButton } from './SoundSettings'
 import { GameButton } from './GameButton'
 import { OutlinedText } from './OutlinedText'
-import { BORDER, FONT, INK, NIGHT_BG, TEXT_STROKE } from './theme'
+import { TitleLogo } from './TitleLogo'
+import { SceneBackdrop } from './SceneBackdrop'
+import { BORDER, FONT, INK, TEXT_STROKE } from './theme'
+
+const MENU_BG = require('../../assets/main/menu-bg.jpg')
 
 /**
  * 첫 화면: 타이틀, 연구소 돈, 출석, 게임 시작, 미션.
@@ -43,7 +47,7 @@ export function MainMenu() {
   return (
     <View style={StyleSheet.absoluteFill}>
       {/* 배경은 노치·홈 바 밑까지 */}
-      <View style={[styles.bg, { top: -insets.top, bottom: -insets.bottom }]} pointerEvents="none" />
+      <SceneBackdrop source={MENU_BG} style={{ top: -insets.top, bottom: -insets.bottom }} />
 
       <View style={styles.column}>
         <View style={styles.topBar}>
@@ -56,12 +60,7 @@ export function MainMenu() {
         </View>
 
         <View style={styles.logo} pointerEvents="none">
-          <OutlinedText style={styles.title} stroke={4} depth={5} shadowColor="#000000">
-            우동디
-          </OutlinedText>
-          <OutlinedText style={styles.subtitle} stroke={TEXT_STROKE}>
-            우리동네디펜스
-          </OutlinedText>
+          <TitleLogo />
           <Text style={styles.tagline}>우리 동네 마트를 지키고 길목을 막아 버텨라</Text>
         </View>
 
@@ -97,7 +96,6 @@ export function MainMenu() {
 }
 
 const styles = StyleSheet.create({
-  bg: { position: 'absolute', left: 0, right: 0, backgroundColor: NIGHT_BG },
   column: { flex: 1, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 18 },
   topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   coins: {
@@ -115,9 +113,7 @@ const styles = StyleSheet.create({
   coinText: { fontFamily: FONT.button, fontSize: 18, color: INK },
   round: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#ffffff', borderWidth: BORDER, borderColor: INK, alignItems: 'center', justifyContent: 'center' },
   logo: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6 },
-  title: { fontFamily: FONT.title, fontSize: 72, color: '#ffda6b' },
-  subtitle: { fontFamily: FONT.title, fontSize: 26, color: '#ffffff' },
-  tagline: { fontFamily: FONT.body, fontSize: 14, color: '#b8c2e6', marginTop: 8 },
+  tagline: { fontFamily: FONT.body, fontSize: 14, color: '#ffffff', marginTop: 8, textShadowColor: '#000000', textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },
   bottom: { gap: 10 },
   error: { fontFamily: FONT.body, fontSize: 13, color: '#fecaca', textAlign: 'center' },
   toast: { position: 'absolute', top: 70, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6 },

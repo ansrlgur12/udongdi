@@ -20,7 +20,7 @@
     "android": {
       "package": "site.kihyuk.udongdi",
       "adaptiveIcon": {
-        "backgroundColor": "#3d9be9",
+        "backgroundColor": "#141a33",
         "foregroundImage": "./assets/app/adaptive-foreground.png",
         "backgroundImage": "./assets/app/adaptive-background.png"
       },
@@ -55,7 +55,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#1f99fc",
+          "backgroundColor": "#141a33",
           "image": "./assets/app/splash.png",
           "imageWidth": 300,
           "resizeMode": "contain"

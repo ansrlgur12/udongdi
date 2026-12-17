@@ -52,6 +52,20 @@ const ICONS = {
   target: require('../../assets/emoji/target.png'),
   mountain: require('../../assets/emoji/mountain.png'),
   gamepad: require('../../assets/emoji/gamepad.png'),
+  // 우동디 게임 아이콘 (직접 그린 그림, assets/game, 192px 투명 PNG)
+  barricade: require('../../assets/game/barricade.png'),
+  tower: require('../../assets/game/tower.png'),
+  barracks: require('../../assets/game/barracks.png'),
+  soldier: require('../../assets/game/soldier.png'),
+  worker: require('../../assets/game/worker.png'),
+  monster: require('../../assets/game/monster.png'),
+  boss_mid: require('../../assets/game/boss_mid.png'),
+  boss_final: require('../../assets/game/boss_final.png'),
+  income: require('../../assets/game/income.png'),
+  research: require('../../assets/game/research.png'),
+  store_small: require('../../assets/game/store_small.png'),
+  store_mid: require('../../assets/game/store_mid.png'),
+  store_big: require('../../assets/game/store_big.png'),
 }
 
 export type IconName = keyof typeof ICONS
