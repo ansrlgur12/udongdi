@@ -1,6 +1,6 @@
-import type { LatLng, NodeId, RoadCheck, Vec2 } from '@jikjwau/shared/types'
-import { ROAD_GRAPH_MARGIN_M, ROAD_GRAPH_RADIUS_M } from '@jikjwau/shared/config'
-import { parseTileKey, tileFlatToLocal, tilesAround, unproject } from '@jikjwau/shared/geo'
+import type { LatLng, NodeId, RoadCheck, Vec2 } from '@udongdi/shared/types'
+import { ROAD_GRAPH_MARGIN_M, ROAD_GRAPH_RADIUS_M } from '@udongdi/shared/config'
+import { parseTileKey, tileFlatToLocal, tilesAround, unproject } from '@udongdi/shared/geo'
 import { HttpError } from '../../common/http-error'
 import { assertTilesReady, latLngInRegion, readRoadTile } from '../map/tile-store'
 import { buildGraphFromSegments, nearestNode, type RoadGraph } from './graph'
@@ -26,8 +26,9 @@ async function readTiles(keys: string[], origin: LatLng, positions: Map<NodeId, 
 }
 
 /**
- * 게임 한 판의 보행 도로 그래프. 처음에는 출발지 주변만 읽고,
- * 일행이 읽어 둔 범위의 가장자리에 다가가면 ensureAround로 더 넓힌다.
+ * 맵 중심 주변의 도로 그래프 (직좌우에서 가져온 것). 처음에는 중심 주변만 읽고,
+ * 읽어 둔 범위의 가장자리를 쓰게 되면 ensureAround로 더 넓힌다.
+ * 1단계에서 이것을 바탕으로 "반경 2km 막기용 도로 그래프"(걷는 길 빼기, 겹친 선 합치기)를 만든다.
  */
 export class RoadArea {
   graph: RoadGraph
@@ -45,7 +46,7 @@ export class RoadArea {
     await assertTilesReady()
     const area = new RoadArea(origin)
     await area.ensureAround({ x: 0, y: 0 })
-    if (area.graph.nodes.size === 0) throw new HttpError(404, '출발지 주변에 걸을 수 있는 길이 없습니다')
+    if (area.graph.nodes.size === 0) throw new HttpError(404, '고른 곳 주변에 길이 없습니다')
     return area
   }
 
@@ -81,12 +82,7 @@ async function snapNear(latLng: LatLng, origin: LatLng): Promise<{ point: Vec2 }
   return near(main) ? { point: graph.nodes.get(main!)! } : { point: null, reason: 'island' }
 }
 
-/** latLng에서 가장 가까운, 본토와 걸어서 이어진 길 위의 지점 (origin 기준). 없으면 null */
-export async function snapToRoad(latLng: LatLng, origin: LatLng): Promise<Vec2 | null> {
-  return (await snapNear(latLng, origin)).point
-}
-
-/** 출발지·목적지로 고른 곳 확인: 대한민국 안인지, 걸어서 갈 수 있는 길이 가까이 있는지 */
+/** 맵 중심으로 고른 곳 확인: 대한민국 안인지, 본토와 이어진 길이 가까이 있는지 */
 export async function checkSpot(latLng: LatLng): Promise<RoadCheck> {
   await assertTilesReady()
   if (!(await latLngInRegion(latLng))) return { road: null, reason: 'abroad' }
@@ -94,12 +90,4 @@ export async function checkSpot(latLng: LatLng): Promise<RoadCheck> {
   if (!snap.point) return { road: null, reason: snap.reason }
   const at = unproject(snap.point, latLng)
   return { road: { lat: at.lat, lng: at.lng, distanceM: Math.round(distance(snap.point, { x: 0, y: 0 })) } }
-}
-
-/** 확인 결과를 사용자에게 보일 문장으로 (방을 만들 때 거절 사유) */
-export function spotProblem(check: RoadCheck, what: '출발지' | '목적지'): string | null {
-  if (check.road) return null
-  if (check.reason === 'abroad') return `${what}는 대한민국 안에서만 고를 수 있습니다`
-  if (check.reason === 'island') return `${what}가 걸어서 갈 수 없는 곳(다리 없는 섬 등)입니다`
-  return `${what} 근처 ${SNAP_RADIUS_M}m 안에 걸을 수 있는 길이 없습니다`
 }

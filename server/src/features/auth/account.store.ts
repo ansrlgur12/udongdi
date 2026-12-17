@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { HttpError } from '../../common/http-error'
+import { DATA_DIR } from '../../common/paths'
 
 /** 나중에 붙일 로그인 제공자 */
 export type AuthProvider = 'apple' | 'google' | 'kakao'
@@ -52,7 +53,7 @@ export class AccountStore {
    * 이 요청이 정말 playerId의 주인인지 확인한다. 아니면 401.
    * 비밀키가 아직 묶이지 않은 id(옛 앱, 처음 보는 id)는 받아 주고, 비밀키가 오면 그때 묶는다.
    */
-  verify(playerId: string, secret: string | undefined, now = Date.now()) {
+  verify(playerId: string, secret: string | undefined, now = Date.now()): void {
     const row = this.db.prepare('SELECT secret_hash FROM players WHERE player_id = ?').get(playerId) as PlayerRow | undefined
     const given = secret ? hash(secret) : null
     if (!row) {
@@ -112,7 +113,7 @@ let store: AccountStore | null = null
 
 /** 서버 전체가 쓰는 신원 저장소 (기록·프로필과 같은 파일) */
 export function accounts() {
-  store ??= new AccountStore(process.env.RECORDS_DB ?? resolve(import.meta.dirname, '../../../data/records.db'))
+  store ??= new AccountStore(process.env.RECORDS_DB ?? resolve(DATA_DIR, 'records.db'))
   return store
 }
 

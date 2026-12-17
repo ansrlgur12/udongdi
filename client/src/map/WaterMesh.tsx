@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { BufferAttribute, BufferGeometry, DoubleSide, MeshLambertMaterial, ShapeUtils, Vector2 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import type { Vec2 } from '@jikjwau/shared/types'
+import type { Vec2 } from '@udongdi/shared/types'
 import { buildRibbon } from './RoadMesh'
 import { sandLevel, terrainHeightAt, waterLevel } from './terrain'
 

@@ -1,4 +1,4 @@
-import type { LatLng, PlaceResult } from '@jikjwau/shared/types'
+import type { LatLng, PlaceResult } from '@udongdi/shared/types'
 import { fetchJson, USER_AGENT, waitNominatim } from './place.service'
 
 const KAKAO = 'https://dapi.kakao.com/v2/local'

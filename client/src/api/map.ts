@@ -1,4 +1,4 @@
-import type { LatLng, MapRegion, RoadCheck, RoadTile, SceneryTile, TerrainTile } from '@jikjwau/shared/types'
+import type { LatLng, MapRegion, RoadCheck, RoadTile, SceneryTile, TerrainTile } from '@udongdi/shared/types'
 import { API_BASE_URL } from './http'
 
 /**
@@ -25,7 +25,7 @@ export async function fetchTerrainTile(key: string): Promise<TerrainTile> {
   return (await res.json()) as TerrainTile
 }
 
-/** 출발지·목적지로 고른 곳 확인: 가장 가까운 (본토와 이어진) 길, 없으면 이유 */
+/** 맵 중심으로 고른 곳 확인: 가장 가까운 (본토와 이어진) 길, 없으면 이유 */
 export async function fetchSpotCheck(at: LatLng): Promise<RoadCheck> {
   const res = await fetch(`${API_BASE_URL}/map/snap?lat=${at.lat}&lng=${at.lng}`)
   if (!res.ok) throw new Error(`길 찾기: HTTP ${res.status}`)

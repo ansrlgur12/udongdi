@@ -1,46 +1,5 @@
-/** 꾸미기 부위 */
-export type OutfitSlot = 'hat' | 'top' | 'bottom' | 'acc'
-
-/** 부위마다 입고 있는 아이템 id */
-export type Outfit = Record<OutfitSlot, string>
-
-/** 아이템 모양. 앱이 이 이름으로 3D 모양을 고른다 */
-export type ItemStyle =
-  | 'none'
-  | 'cap'
-  | 'beanie'
-  | 'straw'
-  | 'party'
-  | 'helmet'
-  | 'bunny'
-  | 'crown'
-  | 'tee'
-  | 'stripe'
-  | 'hoodie'
-  | 'jersey'
-  | 'suit'
-  | 'pants'
-  | 'shorts'
-  | 'skirt'
-  | 'glasses'
-  | 'shades'
-  | 'scarf'
-  | 'backpack'
-  | 'cape'
-
-export interface ShopItem {
-  id: string
-  slot: OutfitSlot
-  name: string
-  /** 0이면 처음부터 가지고 있다 */
-  price: number
-  style: ItemStyle
-  color: string
-  accent?: string
-}
-
-/** 미션이 세는 것: 게임한 시간(분), 직접 낸 가위바위보, 끝낸 판, 도착, 하드코어 도착, 출석, 끝까지 본 보상형 광고 */
-export type MissionStat = 'minutes' | 'rps' | 'games' | 'arrive' | 'hardcoreArrive' | 'attend' | 'ads'
+/** 미션이 세는 것: 게임한 시간(분), 끝낸 판, 출석, 끝까지 본 보상형 광고 */
+export type MissionStat = 'minutes' | 'games' | 'attend' | 'ads'
 
 export interface MissionDef {
   id: string
@@ -58,9 +17,8 @@ export interface MissionProgress {
 }
 
 export interface ProfileView {
+  /** 연구소 돈 (판 밖에서 쓰는 돈. 판 안 돈과 다르다) */
   coins: number
-  owned: string[]
-  outfit: Outfit
   attendance: {
     /** 연속 출석 일수 (오늘 받았으면 오늘 포함) */
     streak: number

@@ -1,4 +1,4 @@
-import type { LatLng } from '@jikjwau/shared/types'
+import type { LatLng } from '@udongdi/shared/types'
 
 /** 고층 건물 겉모습 */
 export interface TowerStyle {

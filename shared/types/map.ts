@@ -11,7 +11,7 @@ export interface RoadTile {
   nodes: number[]
   /** [nodeA, nodeB, highway 태그] */
   segments: Array<[NodeId, NodeId, string]>
-  /** 본토와 걸어서 이어지지 않는 노드 (다리 없는 섬, 제주도 등). 출발지·목적지로 못 쓴다 */
+  /** 본토와 걸어서 이어지지 않는 노드 (다리 없는 섬, 제주도 등). 맵 중심으로 못 쓴다 */
   off?: NodeId[]
 }
 
@@ -57,7 +57,7 @@ export interface TerrainTile {
 }
 
 /**
- * 출발지·목적지로 고른 곳 확인 (GET /map/snap). road가 없으면 reason:
+ * 맵 중심으로 고른 곳 확인 (GET /map/snap). road가 없으면 reason:
  * abroad = 대한민국 밖, island = 걸어서 못 가는 곳(다리 없는 섬 등), none = 300m 안에 걸을 수 있는 길이 없음
  */
 export interface RoadCheck {

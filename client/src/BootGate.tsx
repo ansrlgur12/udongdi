@@ -25,10 +25,7 @@ export default function BootGate() {
   useEffect(() => {
     if (report !== null || App) return
     bootStep('게임 코드 불러오는 중')
-    const { startBackgroundHandling } = require('./lib/background') as typeof import('./lib/background')
     const loaded = (require('./App') as typeof import('./App')).default
-    // 앱이 백그라운드로 갔다 돌아올 때 재접속, 푸시 알림 등록
-    startBackgroundHandling()
     bootStep('게임 화면 그리는 중')
     setApp(() => loaded)
   }, [report, App])
@@ -66,7 +63,7 @@ export default function BootGate() {
 }
 
 const styles = StyleSheet.create({
-  wait: { flex: 1, backgroundColor: '#1f99fc' },
+  wait: { flex: 1, backgroundColor: '#141a33' },
   root: { flex: 1, backgroundColor: '#fff', paddingHorizontal: 18, paddingTop: 56, paddingBottom: 28, gap: 10 },
   title: { fontSize: 20, fontWeight: '700', color: '#1b2559' },
   hint: { fontSize: 14, color: '#4b5563' },

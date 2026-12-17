@@ -7,7 +7,7 @@ import { registerRootComponent } from 'expo'
 import BootGate from './src/BootGate'
 
 // 지난번에 비정상으로 꺼졌으면 그 내용을 먼저 보여 주고, 아니면 게임(App)을 연다.
-// App과 백그라운드 처리(재접속, 푸시)는 BootGate가 불러온다.
+// App은 BootGate가 불러온다.
 // registerRootComponent calls AppRegistry.registerComponent('main', () => BootGate);
 // It also ensures that whether you load the app in Expo Go or in a native build,
 // the environment is set up appropriately

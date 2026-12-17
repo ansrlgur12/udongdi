@@ -1,10 +1,11 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { PNG } from 'pngjs'
-import { TERRAIN_GRID, TILES_PER_DEG } from '@jikjwau/shared/config'
-import { parseTileKey } from '@jikjwau/shared/geo'
-import type { TerrainTile } from '@jikjwau/shared/types'
+import { TERRAIN_GRID, TILES_PER_DEG } from '@udongdi/shared/config'
+import { parseTileKey } from '@udongdi/shared/geo'
+import type { TerrainTile } from '@udongdi/shared/types'
 import { HttpError } from '../../common/http-error'
+import { MAP_DATA_DIR } from '../../common/paths'
 
 /*
  * 땅 높이. 공개 고도 타일(AWS Terrain Tiles, Terrarium 형식, SRTM 등 기반)을 처음 필요할 때 받아
@@ -15,7 +16,7 @@ const SOURCE = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium'
 /** 줌 12: 한국 위도에서 한 픽셀 약 30m */
 const ZOOM = 12
 const PX = 256
-const CACHE_DIR = path.resolve(import.meta.dirname, '../../../data/terrain')
+const CACHE_DIR = path.join(MAP_DATA_DIR, 'terrain')
 /** 풀어 둔 원본 이미지를 메모리에 이만큼 */
 const IMAGE_CACHE_SIZE = 48
 

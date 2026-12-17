@@ -1,6 +1,6 @@
-import type { Vec2 } from '@jikjwau/shared/types'
+import type { Vec2 } from '@udongdi/shared/types'
 
-export { project } from '@jikjwau/shared/geo'
+export { project } from '@udongdi/shared/geo'
 
 const DEG = Math.PI / 180
 

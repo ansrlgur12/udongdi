@@ -1,11 +1,11 @@
-import type { LatLng, PlaceResult, PlaceSearchResponse } from '@jikjwau/shared/types'
+import type { LatLng, PlaceResult, PlaceSearchResponse } from '@udongdi/shared/types'
 import { HttpError } from '../../common/http-error'
 import { distance, project } from '../road/geo'
 import { latLngInRegion } from '../map/tile-store'
 
 const KAKAO_URL = 'https://dapi.kakao.com/v2/local/search/keyword.json'
 const NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search'
-export const USER_AGENT = 'jikjwau-dev/0.1 (game prototype)'
+export const USER_AGENT = 'udongdi-dev/0.1 (game prototype)'
 const LIMIT = 10
 
 /** Nominatim 이용 정책: 초당 1건 이하 */

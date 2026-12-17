@@ -2,21 +2,19 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 
 /**
  * 계정 없이 쓰는 게스트 신원. 기기에 저장해 두고 다시 접속할 때 같은 사람으로 알아보게 한다.
- * - playerId: 남에게 보여도 되는 id (같은 방 사람에게 보인다). 코인·옷장·기록이 모두 이 id에 묶인다
+ * - playerId: 남에게 보여도 되는 id. 연구소 돈·출석·미션이 모두 이 id에 묶인다
  * - secret: 이 기기만 아는 비밀키. 서버는 처음 받은 비밀키를 이 id에 묶고, 그다음부터는 같은 비밀키만 받는다
  *   (남의 id를 알아도 그 사람 코인을 못 쓰게). 출시 후 계정 연결도 이 비밀키로 주인을 확인한다
  *   (deploy/ACCOUNT-LINKING.md)
- * - lastRoom: 앱이 꺼졌다 켜져도 하던 방으로 돌아가기 위해 기억한다.
  *
  * 앱 저장소(AsyncStorage)는 이 앱만 읽을 수 있는 곳이다. 계정 연결을 붙일 때 expo-secure-store로 옮기는 안은 문서 참고.
  */
-const KEY = 'jikjwau.identity.v1'
+const KEY = 'udongdi.identity.v1'
 
 export interface Identity {
   playerId: string
   secret: string
   nickname: string
-  lastRoom: string | null
 }
 
 /** 무작위 문자열. 기기가 암호용 난수를 주면 그것을, 없으면 Math.random을 쓴다 */
@@ -60,13 +58,12 @@ async function readIdentity(): Promise<Identity> {
       playerId: saved.playerId,
       secret: saved.secret ?? newSecret(),
       nickname: saved.nickname ?? '',
-      lastRoom: saved.lastRoom ?? null,
     }
     // 예전 앱이 만든 신원: 비밀키를 서버에 보내기 전에 먼저 저장해 둔다 (보내고 못 저장하면 내 id를 잃는다)
     if (!saved.secret) await persist(identity)
     return identity
   }
-  const fresh: Identity = { playerId: newId(), secret: newSecret(), nickname: '', lastRoom: null }
+  const fresh: Identity = { playerId: newId(), secret: newSecret(), nickname: '' }
   await persist(fresh)
   return fresh
 }

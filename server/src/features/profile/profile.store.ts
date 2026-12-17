@@ -2,23 +2,15 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { AdRewardRequest, ClearReward, MissionStat, Outfit, OutfitSlot, ProfileView, RewardResult, RoomRules } from '@jikjwau/shared/types'
-import {
-  AD_REWARD,
-  ATTENDANCE_REWARDS,
-  CLEAR_REWARD,
-  DEFAULT_OUTFIT,
-  FREE_ITEM_IDS,
-  MISSIONS,
-  NORMAL_REWARD_DAILY_CAP,
-  SHOP_ITEM_BY_ID,
-} from '@jikjwau/shared/config'
+import type { AdRewardRequest, ClearReward, MissionStat, ProfileView, RewardResult } from '@udongdi/shared/types'
+import { AD_REWARD, ATTENDANCE_REWARDS, MISSIONS } from '@udongdi/shared/config'
 import { HttpError } from '../../common/http-error'
 import { dayBefore, dayOf, weekOf } from '../../common/kst'
 import { adWatchVerified } from './ad-verify'
+import { DATA_DIR } from '../../common/paths'
 
-/** 미션 말고 안에서만 세는 것: 오늘 보상을 받은 일반 모드 판 수, 오늘 광고로 2배 받은 판 수 */
-type Stat = MissionStat | 'normalRewards' | 'adDoubles'
+/** 미션 말고 안에서만 세는 것: 오늘 광고로 2배 받은 판 수 */
+type Stat = MissionStat | 'adDoubles'
 
 interface GameRewardRow {
   player_id: string
@@ -29,16 +21,12 @@ interface GameRewardRow {
 
 interface ProfileRow {
   coins: number
-  owned: string
-  outfit: string
   last_attend: string | null
   streak: number
 }
 
-const SLOTS: OutfitSlot[] = ['hat', 'top', 'bottom', 'acc']
-
 /**
- * 게스트 한 명의 지갑과 옷장, 출석, 미션 진행.
+ * 게스트 한 명의 지갑(연구소 돈), 출석, 미션 진행.
  * 진행은 기간(d:날짜, w:월요일)마다 따로 세서, 날짜가 바뀌면 저절로 처음부터 시작한다.
  */
 export class ProfileStore {
@@ -51,8 +39,6 @@ export class ProfileStore {
       CREATE TABLE IF NOT EXISTS profiles (
         player_id TEXT PRIMARY KEY,
         coins INTEGER NOT NULL,
-        owned TEXT NOT NULL,
-        outfit TEXT NOT NULL,
         last_attend TEXT,
         streak INTEGER NOT NULL
       );
@@ -80,20 +66,11 @@ export class ProfileStore {
   }
 
   private row(playerId: string): ProfileRow {
-    const found = this.db.prepare('SELECT coins, owned, outfit, last_attend, streak FROM profiles WHERE player_id = ?').get(playerId) as
-      | ProfileRow
-      | undefined
+    const found = this.db.prepare('SELECT coins, last_attend, streak FROM profiles WHERE player_id = ?').get(playerId) as ProfileRow | undefined
     if (found) return found
-    const fresh: ProfileRow = { coins: 0, owned: JSON.stringify(FREE_ITEM_IDS), outfit: JSON.stringify(DEFAULT_OUTFIT), last_attend: null, streak: 0 }
-    this.db
-      .prepare('INSERT INTO profiles (player_id, coins, owned, outfit, last_attend, streak) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(playerId, fresh.coins, fresh.owned, fresh.outfit, fresh.last_attend, fresh.streak)
+    const fresh: ProfileRow = { coins: 0, last_attend: null, streak: 0 }
+    this.db.prepare('INSERT INTO profiles (player_id, coins, last_attend, streak) VALUES (?, ?, ?, ?)').run(playerId, fresh.coins, fresh.last_attend, fresh.streak)
     return fresh
-  }
-
-  private owned(row: ProfileRow): string[] {
-    // 나중에 무료 아이템이 늘어나도 모두 가지고 있게
-    return [...new Set([...FREE_ITEM_IDS, ...(JSON.parse(row.owned) as string[])])]
   }
 
   private addCoins(playerId: string, n: number) {
@@ -141,8 +118,6 @@ export class ProfileStore {
     const todayStreak = claimedToday ? streak : streak + 1
     return {
       coins: row.coins,
-      owned: this.owned(row),
-      outfit: this.outfitOf(row),
       attendance: { streak, claimedToday, todayReward: ATTENDANCE_REWARDS[(todayStreak - 1) % ATTENDANCE_REWARDS.length] },
       missions: MISSIONS.map((m) => {
         const period = m.period === 'daily' ? `d:${day}` : `w:${week}`
@@ -175,59 +150,12 @@ export class ProfileStore {
     return { gained: mission.reward, profile: this.view(playerId, now) }
   }
 
-  buy(playerId: string, itemId: string): ProfileView {
-    const item = SHOP_ITEM_BY_ID[itemId]
-    if (!item) throw new HttpError(404, '없는 아이템이에요')
-    const row = this.row(playerId)
-    const owned = this.owned(row)
-    if (owned.includes(itemId)) throw new HttpError(409, '이미 가지고 있어요')
-    if (row.coins < item.price) throw new HttpError(409, '코인이 모자라요')
-    this.db.prepare('UPDATE profiles SET coins = coins - ?, owned = ? WHERE player_id = ?').run(item.price, JSON.stringify([...owned, itemId]), playerId)
-    return this.view(playerId)
-  }
-
-  equip(playerId: string, outfit: Outfit): ProfileView {
-    const owned = this.owned(this.row(playerId))
-    for (const slot of SLOTS) {
-      const item = SHOP_ITEM_BY_ID[outfit[slot]]
-      if (!item || item.slot !== slot) throw new HttpError(400, '잘못된 옷이에요')
-      if (!owned.includes(item.id)) throw new HttpError(409, '가지고 있지 않은 옷이에요')
-    }
-    const clean = Object.fromEntries(SLOTS.map((s) => [s, outfit[s]])) as Outfit
-    this.db.prepare('UPDATE profiles SET outfit = ? WHERE player_id = ?').run(JSON.stringify(clean), playerId)
-    return this.view(playerId)
-  }
-
-  private outfitOf(row: ProfileRow): Outfit {
-    const saved = JSON.parse(row.outfit) as Partial<Outfit>
-    // 상점에서 빠진 아이템이면 기본 옷으로
-    return Object.fromEntries(SLOTS.map((s) => [s, saved[s] && SHOP_ITEM_BY_ID[saved[s]!] ? saved[s] : DEFAULT_OUTFIT[s]])) as Outfit
-  }
-
-  outfit(playerId: string): Outfit {
-    return this.outfitOf(this.row(playerId))
-  }
-
   /**
-   * 끝까지 함께한 판: 미션을 세고 클리어 보상을 준다. 받은 코인과, 광고로 2배를 받을 때 쓰는 id를 돌려준다.
-   * 도착(승리)이든 제한을 다 씀(패배)이든 주고, 도착하면 더 준다. 혼자·멀티 값은 CLEAR_REWARD에서
+   * 한 판을 끝냈다: 미션(끝낸 판)을 세고 판 보상 coins를 준다. 광고로 2배를 받을 때 쓰는 id를 돌려준다.
+   * 얼마를 줄지(버틴 웨이브에 따라)는 7단계에서 정한다
    */
-  finishGame(playerId: string, game: { rules: RoomRules; arrived: boolean; solo: boolean }, now = Date.now()): ClearReward {
+  finishGame(playerId: string, coins: number, now = Date.now()): ClearReward {
     this.addStat(playerId, 'games', 1, now)
-    if (game.arrived) this.addStat(playerId, 'arrive', 1, now)
-    if (game.arrived && game.rules.mode === 'hardcore') this.addStat(playerId, 'hardcoreArrive', 1, now)
-
-    const table = game.solo ? CLEAR_REWARD.solo : CLEAR_REWARD.multi
-    let coins = 0
-    if (game.rules.mode === 'hardcore') {
-      coins = game.arrived ? table.hardcoreArrived : 0
-    } else {
-      const today = `d:${dayOf(now)}`
-      if (this.stat(playerId, today, 'normalRewards') < NORMAL_REWARD_DAILY_CAP) {
-        coins = game.arrived ? table.normalArrived : table.normalEnded
-        this.bump(playerId, today, 'normalRewards', 1)
-      }
-    }
     if (coins <= 0) return { coins: 0, rewardId: null }
     this.addCoins(playerId, coins)
     const rewardId = randomUUID()
@@ -269,6 +197,6 @@ let store: ProfileStore | null = null
 
 /** 서버 전체가 쓰는 프로필 저장소 (기록과 같은 파일) */
 export function profiles() {
-  store ??= new ProfileStore(process.env.RECORDS_DB ?? resolve(import.meta.dirname, '../../../data/records.db'))
+  store ??= new ProfileStore(process.env.RECORDS_DB ?? resolve(DATA_DIR, 'records.db'))
   return store
 }

@@ -1,6 +1,6 @@
 import { AppState, Platform } from 'react-native'
 import { isRunningInExpoGo } from 'expo'
-import { SOLO_INTERSTITIAL } from '@jikjwau/shared/config'
+import { GAME_END_INTERSTITIAL } from '@udongdi/shared/config'
 import { adUnitId } from './units'
 
 /**
@@ -8,7 +8,7 @@ import { adUnitId } from './units'
  *
  * - 보상형: 결과 화면 "광고 보고 2배", 미션 "광고 1번 보기". 끝까지 봤는지는 서버가 코인을 줄 때 다시 확인한다
  *   (지금은 앱의 말을 믿고, AdMob 승인 뒤 SSV를 붙일 자리는 server/src/features/profile/ad-verify.ts).
- * - 전면: 혼자서 플레이가 끝나고 결과 화면을 떠날 때 (SOLO_INTERSTITIAL).
+ * - 전면: 한 판이 끝나고 결과 화면을 떠날 때 (GAME_END_INTERSTITIAL).
  * - 광고 단위 ID는 ./units.ts 한곳. 지금은 구글 테스트 광고.
  * - Expo Go·웹에서는 모듈을 불러오지도 않는다 (네이티브 코드가 있어 EAS 빌드에서만 동작한다).
  *
@@ -186,7 +186,7 @@ export async function watchRewarded(ssv: { userId: string; customData: string })
 
 let interstitial: FullscreenAd | null = null
 let lastInterstitialAt = 0
-let soloGamesEnded = 0
+let gamesEnded = 0
 
 /** 전면 광고는 미리 불러 둔다 (결과 화면을 떠날 때 기다리지 않게) */
 function preloadInterstitial() {
@@ -203,17 +203,17 @@ function preloadInterstitial() {
 }
 
 /**
- * 혼자서 플레이가 끝나고 결과 화면을 떠날 때. 광고가 준비됐으면 보여 주고 닫힌 뒤에 then을 부른다.
+ * 한 판이 끝나고 결과 화면을 떠날 때. 광고가 준비됐으면 보여 주고 닫힌 뒤에 then을 부른다.
  * 준비가 안 됐거나, 이 판에 보상형 광고를 봤거나, 앞 광고와 너무 가까우면 바로 then.
  */
-export async function afterSoloGame(then: () => void, opts: { watchedRewarded: boolean }) {
-  soloGamesEnded++
+export async function afterGameEnd(then: () => void, opts: { watchedRewarded: boolean }) {
+  gamesEnded++
   const M = load()
   const ad = interstitial
   const due =
     !opts.watchedRewarded &&
-    soloGamesEnded % Math.max(1, SOLO_INTERSTITIAL.everyGames) === 0 &&
-    Date.now() - lastInterstitialAt >= SOLO_INTERSTITIAL.minIntervalMs
+    gamesEnded % Math.max(1, GAME_END_INTERSTITIAL.everyGames) === 0 &&
+    Date.now() - lastInterstitialAt >= GAME_END_INTERSTITIAL.minIntervalMs
   if (!M || !ad || !ad.loaded || !due) {
     then()
     preloadInterstitial()

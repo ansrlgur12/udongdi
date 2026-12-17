@@ -13,10 +13,7 @@ function owner(req: Request, id: string) {
   accounts().verify(id, secretOf(req.get(SECRET_HEADER)))
   return id
 }
-const itemId = z.string().min(1).max(40)
-const outfit = z.object({ hat: itemId, top: itemId, bottom: itemId, acc: itemId })
-
-/** 지갑·옷장·출석·미션 */
+/** 지갑·출석·미션 */
 profileRouter.get('/', (req, res) => {
   const q = z.object({ playerId }).parse(req.query)
   res.json(profiles().view(owner(req, q.playerId)))
@@ -45,12 +42,3 @@ profileRouter.post('/ad-reward', (req, res) => {
   res.json(profiles().adReward(owner(req, b.playerId), b.request))
 })
 
-profileRouter.post('/buy', (req, res) => {
-  const b = z.object({ playerId, itemId }).parse(req.body)
-  res.json(profiles().buy(owner(req, b.playerId), b.itemId))
-})
-
-profileRouter.post('/equip', (req, res) => {
-  const b = z.object({ playerId, outfit }).parse(req.body)
-  res.json(profiles().equip(owner(req, b.playerId), b.outfit))
-})

@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react'
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native'
 import Svg, { Circle, Path } from 'react-native-svg'
-import { unproject } from '@jikjwau/shared/geo'
-import type { LatLng } from '@jikjwau/shared/types'
+import { unproject } from '@udongdi/shared/geo'
+import type { LatLng } from '@udongdi/shared/types'
 import type { CameraRig } from '../map/cameraRig'
 import { reversePlace } from '../api/place'
 import { fetchSpotCheck } from '../api/map'
@@ -17,7 +17,8 @@ const STILL_M = 0.5
 /** 멈춘 채로 이만큼 지나면 핀 아래 이름·길을 찾는다 (손을 떼고 지도가 미끄러지는 동안은 기다린다) */
 const SETTLE_TICKS = 2
 
-export const PIN_COLOR = { start: '#16a34a', destination: '#e5484d' } as const
+/** 맵 중심 핀 색 */
+export const PIN_COLOR = '#e5484d'
 const PIN_W = 44
 const PIN_H = 56
 /** 지도를 움직이는 동안 핀이 떠오르는 높이 (px) */
@@ -49,7 +50,7 @@ function resolve(latLng: LatLng) {
  * 지도를 끄는 동안 핀이 떠오르고, 손을 떼고 멈추면 내려앉으며 그 자리 이름을 말풍선에 보여 준다.
  * 터치는 받지 않는다 (지도 조작이 그대로 아래로 간다)
  */
-export function CenterPin({ rig, mode }: { rig: CameraRig; mode: 'start' | 'destination' }) {
+export function CenterPin({ rig }: { rig: CameraRig }) {
   const spot = useCenterPin((s) => s.spot)
   const moving = useCenterPin((s) => s.moving)
   const lift = useRef(new Animated.Value(0)).current
@@ -73,21 +74,21 @@ export function CenterPin({ rig, mode }: { rig: CameraRig; mode: 'start' | 'dest
       still++
       if (still === SETTLE_TICKS) {
         pin.set({ moving: false })
-        // 월드 (x, z) → 로컬 (x, -z). 지도 좌표 기준점은 지금 출발지(또는 지도 기준점)
-        resolve(unproject({ x, y: -z }, useGame.getState().start.latLng))
+        // 월드 (x, z) → 로컬 (x, -z). 지도 좌표 기준점은 지금 맵 중심
+        resolve(unproject({ x, y: -z }, useGame.getState().center.latLng))
       }
     }, POLL_MS)
     return () => {
       clearInterval(timer)
       useCenterPin.getState().set({ spot: null, moving: false })
     }
-  }, [rig, mode])
+  }, [rig])
 
   useEffect(() => {
     Animated.timing(lift, { toValue: moving ? 1 : 0, duration: moving ? 120 : 180, easing: Easing.out(Easing.quad), useNativeDriver: true }).start()
   }, [moving, lift])
 
-  const color = PIN_COLOR[mode]
+  const color = PIN_COLOR
   const translateY = lift.interpolate({ inputRange: [0, 1], outputRange: [0, -LIFT_PX] })
   const shadowScale = lift.interpolate({ inputRange: [0, 1], outputRange: [1, 0.6] })
   const bad = spot && (spot.road === 'none' || spot.road === 'island' || spot.road === 'abroad')

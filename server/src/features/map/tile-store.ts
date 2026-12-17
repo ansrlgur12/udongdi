@@ -1,15 +1,15 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { gunzipSync } from 'node:zlib'
-import type { LatLng, MapRegion, RoadTile } from '@jikjwau/shared/types'
-import { parseTileKey } from '@jikjwau/shared/geo'
+import type { LatLng, MapRegion, RoadTile } from '@udongdi/shared/types'
+import { parseTileKey } from '@udongdi/shared/geo'
 import { HttpError } from '../../common/http-error'
+import { MAP_DATA_DIR } from '../../common/paths'
 
 // 그래프를 만들 때마다 같은 타일을 다시 풀지 않도록 최근 것만 메모리에 둔다
 const ROAD_TILE_CACHE_SIZE = 400
 const roadTileCache = new Map<string, RoadTile | null>()
 
-const DATA_DIR = path.resolve(import.meta.dirname, '../../../data')
 const NOT_READY = '지도 타일이 없습니다. server에서 npm run osm:download, npm run osm:tiles를 먼저 실행해 주세요'
 
 /** scripts/build-tiles.ts가 만든 타일 폴더. data/tiles.json이 가리킨다 (다시 만들면 바뀐다) */
@@ -17,8 +17,8 @@ let tilesDir: string | null = null
 
 async function refreshTilesDir(): Promise<string | null> {
   try {
-    const { dir } = JSON.parse(await readFile(path.join(DATA_DIR, 'tiles.json'), 'utf8')) as { dir: string }
-    const next = path.join(DATA_DIR, dir)
+    const { dir } = JSON.parse(await readFile(path.join(MAP_DATA_DIR, 'tiles.json'), 'utf8')) as { dir: string }
+    const next = path.join(MAP_DATA_DIR, dir)
     if (next !== tilesDir) roadTileCache.clear()
     tilesDir = next
   } catch {

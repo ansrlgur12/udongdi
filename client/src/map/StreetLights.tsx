@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { BoxGeometry, BufferAttribute, BufferGeometry, Matrix4, MeshLambertMaterial, type InstancedMesh } from 'three'
-import type { NodeId, Vec2 } from '@jikjwau/shared/types'
+import type { NodeId, Vec2 } from '@udongdi/shared/types'
 import { classify, ROAD_STYLE } from './RoadMesh'
 import { nightMaterials } from './daylight'
 import { heightAt } from './terrain'

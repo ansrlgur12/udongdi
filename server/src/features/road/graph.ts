@@ -1,4 +1,4 @@
-import type { LatLng, NodeId, Vec2 } from '@jikjwau/shared/types'
+import type { LatLng, NodeId, Vec2 } from '@udongdi/shared/types'
 import { distance, project } from './geo'
 
 export interface OsmElement {

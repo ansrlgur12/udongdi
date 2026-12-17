@@ -1,6 +1,6 @@
-import type { LatLng } from '@jikjwau/shared/types'
-import { TILES_PER_DEG } from '@jikjwau/shared/config'
-import { tileKey } from '@jikjwau/shared/geo'
+import type { LatLng } from '@udongdi/shared/types'
+import { TILES_PER_DEG } from '@udongdi/shared/config'
+import { tileKey } from '@udongdi/shared/geo'
 
 /*
  * 땅 높이(해발 m). 지도 타일마다 서버에서 받은 격자를 두고, 로컬 좌표(origin 기준 m, x 동쪽 y 북쪽)로 찾는다.

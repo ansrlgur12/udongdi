@@ -20,7 +20,7 @@ const SOURCES = {
 export type Effect = Exclude<keyof typeof SOURCES, 'bgm'>
 
 const BGM_VOLUME = 0.45
-const STORAGE_KEY = 'jikjwau.sound.v1'
+const STORAGE_KEY = 'udongdi.sound.v1'
 
 let players: Record<keyof typeof SOURCES, AudioPlayer> | null = null
 let bgmWanted = false
