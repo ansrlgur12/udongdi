@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useGame } from '../store/game'
 import { useProfile } from '../store/profile'
@@ -11,7 +10,8 @@ import { SettingsButton } from './SoundSettings'
 import { GameButton } from './GameButton'
 import { OutlinedText } from './OutlinedText'
 import { TitleLogo } from './TitleLogo'
-import { BORDER, FONT, INK, NIGHT_BG, TEXT_STROKE } from './theme'
+import { SceneBackdrop } from './SceneBackdrop'
+import { BORDER, FONT, INK, TEXT_STROKE } from './theme'
 
 const MENU_BG = require('../../assets/main/menu-bg.jpg')
 
@@ -47,20 +47,7 @@ export function MainMenu() {
   return (
     <View style={StyleSheet.absoluteFill}>
       {/* 배경은 노치·홈 바 밑까지 */}
-      <View style={[styles.bg, { top: -insets.top, bottom: -insets.bottom }]} pointerEvents="none">
-        <Image source={MENU_BG} style={StyleSheet.absoluteFill} resizeMode="cover" />
-        {/* 아래쪽 버튼 자리는 어둡게 깔아 글자·버튼이 잘 보이게 */}
-        <Svg style={StyleSheet.absoluteFill} preserveAspectRatio="none" viewBox="0 0 1 1">
-          <Defs>
-            <LinearGradient id="scrim" x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor={NIGHT_BG} stopOpacity={0.15} />
-              <Stop offset="0.55" stopColor={NIGHT_BG} stopOpacity={0.1} />
-              <Stop offset="1" stopColor={NIGHT_BG} stopOpacity={0.75} />
-            </LinearGradient>
-          </Defs>
-          <Rect x="0" y="0" width="1" height="1" fill="url(#scrim)" />
-        </Svg>
-      </View>
+      <SceneBackdrop source={MENU_BG} style={{ top: -insets.top, bottom: -insets.bottom }} />
 
       <View style={styles.column}>
         <View style={styles.topBar}>
@@ -109,7 +96,6 @@ export function MainMenu() {
 }
 
 const styles = StyleSheet.create({
-  bg: { position: 'absolute', left: 0, right: 0, backgroundColor: NIGHT_BG },
   column: { flex: 1, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 18 },
   topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   coins: {

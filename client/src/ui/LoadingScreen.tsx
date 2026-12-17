@@ -9,7 +9,10 @@ import { bootStep } from '../lib/crashReport'
 import { Icon } from './Icon'
 import { OutlinedText } from './OutlinedText'
 import { TitleLogo } from './TitleLogo'
+import { SceneBackdrop } from './SceneBackdrop'
 import { BORDER, FONT, INK, NIGHT_BG, TEXT_STROKE } from './theme'
+
+const LOADING_BG = require('../../assets/main/loading-bg.jpg')
 
 /** 로딩 화면을 적어도 이만큼은 보여 준다 (타이틀이 나오고 막대가 차는 것까지) */
 const MIN_SHOW_MS = 2300
@@ -89,6 +92,7 @@ export function LoadingScreen({ onDone }: { onDone: () => void }) {
   return (
     <Animated.View style={[StyleSheet.absoluteFill, styles.root, { opacity: fade }]}>
       <StatusBar style="light" />
+      <SceneBackdrop source={LOADING_BG} />
 
       <View style={styles.center}>
         <Animated.View
