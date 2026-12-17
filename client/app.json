@@ -57,7 +57,7 @@
         {
           "backgroundColor": "#141a33",
           "image": "./assets/app/splash.png",
-          "imageWidth": 280,
+          "imageWidth": 300,
           "resizeMode": "contain"
         }
       ],
