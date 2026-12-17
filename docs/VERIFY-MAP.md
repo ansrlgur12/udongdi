@@ -51,7 +51,7 @@ pm2 restart udongdi
 
 | 값 | 지금 | 위치 |
 | --- | --- | --- |
-| 맵 반경 | 2km | `shared/config` `DEFENSE_RADIUS_M` |
+| 맵 반경 | 1km | `shared/config` `DEFENSE_RADIUS_M` |
 | 뺀 길 종류 | footway, path, steps, cycleway, bridleway, pedestrian, corridor | `server/src/features/defense/defense-graph.ts` |
 | 뺀 주차장 길 | service 중 parking_aisle·drive-through, 또는 가운데가 지상 주차장 윤곽 안 (입구 길은 남김) | `scripts/build-shops.ts` → `seed/osm-parking.json.gz` |
 | 바리게이트 반 길이 | 큰길 18m, 골목 6m | `shared/defense` `BARRICADE_HALF_WIDTH_M` |

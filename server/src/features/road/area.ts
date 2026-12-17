@@ -28,7 +28,7 @@ export async function readRoadTiles(keys: string[], origin: LatLng, positions: M
 /**
  * 맵 중심 주변의 도로 그래프 (직좌우에서 가져온 것). 처음에는 중심 주변만 읽고,
  * 읽어 둔 범위의 가장자리를 쓰게 되면 ensureAround로 더 넓힌다.
- * 막기용 그래프(걷는 길 뺀 반경 2km)는 features/defense가 같은 타일로 따로 만든다.
+ * 막기용 그래프(걷는 길 뺀 반경 DEFENSE_RADIUS_M)는 features/defense가 같은 타일로 따로 만든다.
  */
 export class RoadArea {
   graph: RoadGraph

@@ -29,10 +29,10 @@ import { FONT_FILES, FONT, NIGHT_BG } from './ui/theme'
 
 /** 동네를 고를 때 카메라 거리 */
 const PICK_VIEW_DISTANCE_M = 350
-/** 동네를 고른 뒤 3D 지도 카메라 (반경 2km 맵이 한눈에 들어오게 조금 멀리) */
+/** 동네를 고른 뒤 3D 지도 카메라 (맵이 한눈에 들어오게 조금 멀리) */
 const MAP_CAMERA = { distance: 900, pitch: 0.95 }
-/** 지도 검증 화면: 반경 2km 원이 다 들어오게 위에서 내려다본다 */
-const VERIFY_CAMERA = { distance: 5200, pitch: 1.35 }
+/** 지도 검증 화면: 반경 1km(DEFENSE_RADIUS_M) 원이 다 들어오게 위에서 내려다본다 */
+const VERIFY_CAMERA = { distance: 2700, pitch: 1.35 }
 
 /**
  * 우동디 0단계 화면 흐름: 로딩 → 메뉴 → 위치 고르기(가운데 핀·검색·지금 위치) → 고른 동네의 3D 지도

@@ -9,9 +9,9 @@
 
 ---
 
-## 지금 상태: 1단계 (지도 검증) 진행 중
+## 지금 상태: 2단계 (성능 검증) 진행 중
 
-0단계(새 앱 뼈대)는 끝났다. 1단계 검증 방법과 기록표는 [`docs/VERIFY-MAP.md`](docs/VERIFY-MAP.md).
+0단계(새 앱 뼈대)는 끝났다. 1단계 검증 방법과 기록표는 [`docs/VERIFY-MAP.md`](docs/VERIFY-MAP.md), 2단계는 [`docs/PERF-CHECK.md`](docs/PERF-CHECK.md).
 
 ### 0단계 (새 앱 뼈대)
 
@@ -34,7 +34,7 @@
 
 3D 지도 아래 **길 막기 검증 (개발용)** 버튼으로 연다.
 
-- 서버 `GET /map/defense?lat&lng`: 맵 중심 반경 2km(`DEFENSE_RADIUS_M`)의 막기용 도로 그래프와 가게
+- 서버 `GET /map/defense?lat&lng`: 맵 중심 반경 1km(`DEFENSE_RADIUS_M`)의 막기용 도로 그래프와 가게
   - 걷는 길·계단·자전거길·보행자 거리를 뺀다 (`server/src/features/defense/defense-graph.ts`)
   - 원과 만나는 곳이 외곽 진입로, 갈림길 사이는 선 하나로 묶는다
   - 가게: 카카오 편의점(CS2)·대형마트(MT1)·"마트" 검색 + OSM 가게(`npm run osm:shops -w server`가 만든 파일), 가장 가까운 건물 윤곽에 붙인다
@@ -44,6 +44,14 @@
 다음은 2단계(몬스터 500마리 성능 검증)다.
 
 ---
+
+### 2단계 (성능 검증)
+
+같은 검증 화면의 **몬스터** 버튼(끄기/100/500/1000)으로 몬스터를 띄운다.
+
+- 공용 길 지도: `shared/defense` `flowField` (본진까지 가장 짧은 길, 끊긴 길은 아주 먼 것으로 쳐서 다 막히면 바리게이트로 몰린다)
+- 이동: `client/src/perf/swarm.ts` (성능 확인용. 3단계 게임 엔진은 따로 만든다)
+- 그리기: `client/src/map/SwarmLayer.tsx` (가까이 인스턴싱 모델, 700m보다 멀면 빨간 점), FPS·가장 긴 프레임을 패널에 표시
 
 ## 실행
 

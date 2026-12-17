@@ -179,3 +179,101 @@ export function reach(map: DefenseMap, cut: Set<number>, base: Uint8Array): Reac
 
 /** 바리게이트 없이 외곽에서 닿는 노드 */
 export const reachBase = (map: DefenseMap) => reachNodes(map, new Set())
+
+// ── 몬스터 길 지도 (flow field) ─────────────────────────────────
+
+/** 길(edge)마다 선 길이 (m) */
+export function edgeLengths(map: DefenseMap): Float64Array {
+  const out = new Float64Array(map.edges.length)
+  map.edges.forEach((e, i) => {
+    let len = 0
+    for (let k = 2; k < e.points.length; k += 2) len += Math.hypot(e.points[k] - e.points[k - 2], e.points[k + 1] - e.points[k - 1])
+    out[i] = len
+  })
+  return out
+}
+
+/** 바리게이트로 끊긴 길은 이만큼(m) 먼 것으로 친다. 본진까지 길이 다 막혔으면 가장 가까운 바리게이트로 몰려간다 */
+export const CUT_PENALTY_M = 1_000_000
+
+export interface FlowField {
+  /** 몬스터가 가는 곳 (본진 노드) */
+  target: number
+  /** 노드마다 다음에 탈 길 번호. 본진이거나 길이 없으면 -1 */
+  next: Int32Array
+  /** 노드마다 본진까지 거리 (끊긴 길은 CUT_PENALTY_M을 더한다). 못 가면 Infinity */
+  dist: Float64Array
+}
+
+/**
+ * 모든 노드에서 본진까지 가장 짧은 길 (몬스터가 공용으로 쓰는 길 지도).
+ * 몬스터는 노드에 닿을 때마다 next[노드] 길을 타면 된다. 바리게이트가 바뀔 때만 다시 만든다
+ */
+export function flowField(map: DefenseMap, cut: Set<number>, lengths: Float64Array, target = centerNode(map)): FlowField {
+  const n = map.nodes.length / 2
+  const adj: number[][] = Array.from({ length: n }, () => [])
+  map.edges.forEach((e, i) => {
+    adj[e.a].push(i)
+    adj[e.b].push(i)
+  })
+  const dist = new Float64Array(n).fill(Infinity)
+  const next = new Int32Array(n).fill(-1)
+  if (target < 0) return { target, next, dist }
+  // 이진 힙 (거리, 노드)
+  const heapD: number[] = []
+  const heapN: number[] = []
+  const push = (d: number, v: number) => {
+    let i = heapD.length
+    heapD.push(d)
+    heapN.push(v)
+    while (i > 0) {
+      const p = (i - 1) >> 1
+      if (heapD[p] <= d) break
+      heapD[i] = heapD[p]
+      heapN[i] = heapN[p]
+      i = p
+    }
+    heapD[i] = d
+    heapN[i] = v
+  }
+  const pop = (): number => {
+    const top = heapN[0]
+    const lastD = heapD.pop()!
+    const lastN = heapN.pop()!
+    if (heapD.length > 0) {
+      let i = 0
+      for (;;) {
+        let c = 2 * i + 1
+        if (c >= heapD.length) break
+        if (c + 1 < heapD.length && heapD[c + 1] < heapD[c]) c++
+        if (heapD[c] >= lastD) break
+        heapD[i] = heapD[c]
+        heapN[i] = heapN[c]
+        i = c
+      }
+      heapD[i] = lastD
+      heapN[i] = lastN
+    }
+    return top
+  }
+  dist[target] = 0
+  push(0, target)
+  const done = new Uint8Array(n)
+  while (heapD.length > 0) {
+    const d0 = heapD[0]
+    const v = pop()
+    if (done[v] || d0 > dist[v]) continue
+    done[v] = 1
+    for (const ei of adj[v]) {
+      const e = map.edges[ei]
+      const u = e.a === v ? e.b : e.a
+      const d = dist[v] + lengths[ei] + (cut.has(ei) ? CUT_PENALTY_M : 0)
+      if (d < dist[u]) {
+        dist[u] = d
+        next[u] = ei
+        push(d, u)
+      }
+    }
+  }
+  return { target, next, dist }
+}

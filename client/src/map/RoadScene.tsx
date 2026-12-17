@@ -18,6 +18,7 @@ import { FlagMarker } from './FlagMarker'
 import { FollowCamera } from './FollowCamera'
 import { PickerBridge } from './PickerBridge'
 import { DefenseOverlay } from './DefenseOverlay'
+import { SwarmLayer } from './SwarmLayer'
 import { CAMERA_FOV_DEG, type CameraRig } from './cameraRig'
 import type { ScenePicker } from './scenePicker'
 import { bootStep } from '../lib/crashReport'
@@ -167,6 +168,7 @@ export const RoadScene = memo(function RoadScene({ rig, picker, active }: Props)
       <MapLayers rig={rig} />
       <CenterFlag rig={rig} />
       <DefenseOverlay rig={rig} />
+      <SwarmLayer rig={rig} />
 
       <TileStreamer rig={rig} />
       <FollowCamera target={focusTarget} rig={rig} />

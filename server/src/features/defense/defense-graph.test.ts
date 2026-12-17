@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DefenseMap, NodeId, Vec2 } from '@udongdi/shared/types'
-import { cutEdges, EdgeState, placeBarricade, reach, reachBase } from '@udongdi/shared/defense'
+import { centerNode, CUT_PENALTY_M, cutEdges, edgeLengths, EdgeState, flowField, placeBarricade, reach, reachBase } from '@udongdi/shared/defense'
 import { buildDefenseGraph } from './defense-graph'
 
 /** 시험용 길 만들기: 점을 이어 한 줄 길을 그린다 */
@@ -114,5 +114,52 @@ describe('막기용 도로 그래프', () => {
     const map = cross().map()
     expect(placeBarricade(map, 500, 300)).toBeNull()
     expect(placeBarricade(map, 500, 20)).not.toBeNull()
+  })
+})
+
+describe('몬스터 길 지도 (flow field)', () => {
+  /** 노드에서 next를 따라가며 지나는 노드들 */
+  const walk = (map: DefenseMap, next: Int32Array, from: number) => {
+    const path = [from]
+    let v = from
+    for (let guard = 0; guard < 100 && next[v] >= 0; guard++) {
+      const e = map.edges[next[v]]
+      v = e.a === v ? e.b : e.a
+      path.push(v)
+    }
+    return path
+  }
+
+  it('외곽 진입로마다 본진(맵 중심)까지 간다', () => {
+    const map = cross().map()
+    const flow = flowField(map, new Set(), edgeLengths(map))
+    expect(flow.target).toBe(centerNode(map))
+    for (const entry of map.entries) {
+      expect(walk(map, flow.next, entry).at(-1)).toBe(flow.target)
+      expect(flow.dist[entry]).toBeCloseTo(2000, 0)
+    }
+  })
+
+  it('짧은 길로 돌아간다: 막힌 길 대신 열린 길로', () => {
+    // 가로 큰길 + 동쪽 진입로에서 북쪽으로 돌아 들어오는 우회로
+    const roads = cross().line([[1500, 0], [1500, 300], [300, 300], [0, 300]])
+    const map = roads.map()
+    const lengths = edgeLengths(map)
+    const b = placeBarricade(map, 1000, 0)!
+    const flow = flowField(map, cutEdges(map, [b]), lengths)
+    const east = map.entries.find((i) => map.nodes[i * 2] > 1000)!
+    // 동쪽에서 온 몬스터는 막힌 큰길이 아니라 우회로로 본진에 닿는다
+    expect(flow.dist[east]).toBeLessThan(CUT_PENALTY_M)
+    expect(walk(map, flow.next, east).at(-1)).toBe(flow.target)
+  })
+
+  it('다 막히면 끊긴 길 쪽(바리게이트)으로 몰려간다', () => {
+    const map = cross().map()
+    const barricades = [[1000, 0], [-1000, 0], [0, 1000], [0, -1000]].map(([x, y]) => placeBarricade(map, x, y)!)
+    const flow = flowField(map, cutEdges(map, barricades), edgeLengths(map))
+    for (const entry of map.entries) {
+      expect(flow.dist[entry]).toBeGreaterThan(CUT_PENALTY_M)
+      expect(flow.next[entry]).toBeGreaterThanOrEqual(0)
+    }
   })
 })

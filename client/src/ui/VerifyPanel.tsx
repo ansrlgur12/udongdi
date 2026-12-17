@@ -4,6 +4,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { DefenseStore, StoreKind, StoreSource } from '@udongdi/shared/types'
 import { useGame } from '../store/game'
 import { useDefense, type StoreFilter } from '../store/defense'
+import { usePerf } from '../store/perf'
+import { DEFENSE_RADIUS_M } from '@udongdi/shared/config'
 import { EDGE_COLORS, STORE_COLORS } from '../map/DefenseOverlay'
 import { playEffect } from '../lib/sound'
 import { GameButton } from './GameButton'
@@ -31,7 +33,8 @@ function countKinds(stores: DefenseStore[]) {
 export function VerifyPanel() {
   const insets = useSafeAreaInsets()
   const closeVerify = useGame((s) => s.closeVerify)
-  const { map, loading, error, barricades, result, storeFilter, clear, nextStoreFilter } = useDefense()
+  const { map, loading, error, barricades, result, storeFilter, clear, nextStoreFilter, monsters, nextMonsters } = useDefense()
+  const perf = usePerf((s) => s.sample)
 
   const stores = useMemo(() => {
     if (!map) return null
@@ -58,7 +61,7 @@ export function VerifyPanel() {
       {loading && (
         <View style={styles.row}>
           <ActivityIndicator color={INK} />
-          <Text style={styles.body}>반경 2km 길과 가게를 불러오는 중 (처음엔 몇 초 걸려요)</Text>
+          <Text style={styles.body}>반경 {DEFENSE_RADIUS_M / 1000}km 길과 가게를 불러오는 중 (처음엔 몇 초 걸려요)</Text>
         </View>
       )}
       {error && <Text style={styles.error}>{error}</Text>}
@@ -90,12 +93,25 @@ export function VerifyPanel() {
               </Text>
             ))}
           </View>
+          {monsters > 0 && perf && (
+            <View style={styles.card}>
+              <Text style={styles.body}>
+                FPS <Text style={{ color: perf.fps >= 50 ? EDGE_COLORS.safe : perf.fps >= 30 ? '#d97706' : EDGE_COLORS.reached }}>{perf.fps}</Text> · 가장 긴 프레임 {perf.worstMs}ms · 끊김 {perf.hitches}번/초
+              </Text>
+              <Text style={styles.small}>
+                몬스터 {perf.alive}/{monsters} ({perf.mode === 'dot' ? '점' : '모델'}) · 계산 {perf.swarmMs}ms/프레임 · 본진 도착 {perf.arrivals}
+              </Text>
+            </View>
+          )}
           <Text style={styles.hint}>길을 탭하면 바리게이트, 바리게이트를 다시 탭하면 치워요</Text>
         </>
       )}
 
       <View style={styles.row}>
         <GameButton style={styles.third} label={FILTER_LABEL[storeFilter]} color="white" size="sm" onPress={() => (playEffect('tap'), nextStoreFilter())} />
+        <GameButton style={styles.third} label={monsters > 0 ? `몬스터 ${monsters}` : '몬스터 끄기'} color="white" size="sm" disabled={!map} onPress={() => (playEffect('tap'), nextMonsters())} />
+      </View>
+      <View style={styles.row}>
         <GameButton style={styles.third} label="모두 치우기" color="white" size="sm" disabled={barricades.length === 0} onPress={() => (playEffect('tap'), clear())} />
         <GameButton style={styles.third} label="끝내기" color="navy" size="sm" onPress={() => (playEffect('tap'), closeVerify())} />
       </View>

@@ -35,6 +35,6 @@ export const MAP_DETAIL_MAX_CAMERA_DISTANCE_M = 1400
 export const MAP_FAR_RADIUS_MAX_M = 6000
 
 /** 우동디 맵 반경: 맵 중심(본진 자리)에서 이만큼 안이 한 판의 동네다. 몬스터는 이 원 밖에서 들어온다 */
-export const DEFENSE_RADIUS_M = 2000
+export const DEFENSE_RADIUS_M = 1000
 
 export * from './economy'
