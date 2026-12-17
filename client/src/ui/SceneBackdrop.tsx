@@ -6,8 +6,8 @@ import { NIGHT_BG } from './theme'
 export function SceneBackdrop({ source, style }: { source: ImageSourcePropType; style?: ViewStyle }) {
   return (
     <View style={[StyleSheet.absoluteFill, styles.bg, style]} pointerEvents="none">
-      <Image source={source} style={StyleSheet.absoluteFill} resizeMode="cover" />
-      <Svg style={StyleSheet.absoluteFill} preserveAspectRatio="none" viewBox="0 0 1 1">
+      <Image source={source} style={styles.image} resizeMode="cover" />
+      <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 1 1">
         <Defs>
           <LinearGradient id="scrim" x1="0" y1="0" x2="0" y2="1">
             <Stop offset="0" stopColor={NIGHT_BG} stopOpacity={0.15} />
@@ -23,4 +23,6 @@ export function SceneBackdrop({ source, style }: { source: ImageSourcePropType; 
 
 const styles = StyleSheet.create({
   bg: { backgroundColor: NIGHT_BG },
+  // iOS에서는 absoluteFill(위·아래·양옆 0)만 주면 그림이 원래 픽셀 크기로 왼쪽 위에 붙어 그려진다. 폭·높이를 꼭 100%로 준다
+  image: { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' },
 })
