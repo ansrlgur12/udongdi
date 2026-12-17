@@ -52,6 +52,8 @@ const ICONS = {
   target: require('../../assets/emoji/target.png'),
   mountain: require('../../assets/emoji/mountain.png'),
   gamepad: require('../../assets/emoji/gamepad.png'),
+  // 우동디 게임 아이콘 (직접 그린 그림, assets/game, 192px 투명 PNG)
+  barricade: require('../../assets/game/barricade.png'),
 }
 
 export type IconName = keyof typeof ICONS
