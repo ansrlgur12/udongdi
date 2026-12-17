@@ -152,7 +152,8 @@ const SMALL_SUFFIX = /에브리데이|익스프레스|슈퍼|편의점/
 export function classifyOsm(tags: Record<string, string>, areaM2: number): StoreKind | null {
   const shop = tags.shop
   const name = tags.name ?? ''
-  if (shop === 'convenience') return 'small'
+  // 이마트24는 편의점인데 supermarket으로 그려진 곳이 있다
+  if (shop === 'convenience' || /이마트\s?24/.test(name)) return 'small'
   if (shop === 'wholesale') return 'big'
   if (shop === 'supermarket') {
     if (areaM2 >= 3000 || (BIG_NAME.test(name) && !SMALL_SUFFIX.test(name))) return 'big'
