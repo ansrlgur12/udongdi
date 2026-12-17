@@ -9,12 +9,12 @@ import type { FlowField } from '@udongdi/shared/defense'
  * 3단계 게임 엔진(shared/sim)과는 다르다: 여기는 화면 속도만 재려고 Math.random·실수 시간으로 대충 움직인다.
  */
 
-/** 걷는 속도 (m/s). 몬스터마다 ±25% */
-const SPEED_MPS = 4
+/** 걷는 속도 (m/s). 몬스터마다 ±25%. 외곽(1km)에서 본진까지 2분쯤 (실제 게임 속도는 3단계 설정에서 정한다) */
+const SPEED_MPS = 10
 /** 길 가운데에서 옆으로 벌어지는 폭 (m). 한 줄로 겹치지 않게 */
 const SPREAD_M = 5
 /** 처음 띄울 때 이 시간(초)에 걸쳐 나눠서 나온다 */
-const FIRST_WAVE_S = 40
+const FIRST_WAVE_S = 15
 /** 본진에 닿은 몬스터가 다시 나오기까지 (초) */
 const RESPAWN_S = 3
 
