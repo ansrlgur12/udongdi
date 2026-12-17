@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useGame } from '../store/game'
 import { useProfile } from '../store/profile'
@@ -11,6 +12,8 @@ import { GameButton } from './GameButton'
 import { OutlinedText } from './OutlinedText'
 import { TitleLogo } from './TitleLogo'
 import { BORDER, FONT, INK, NIGHT_BG, TEXT_STROKE } from './theme'
+
+const MENU_BG = require('../../assets/main/menu-bg.jpg')
 
 /**
  * 첫 화면: 타이틀, 연구소 돈, 출석, 게임 시작, 미션.
@@ -44,7 +47,20 @@ export function MainMenu() {
   return (
     <View style={StyleSheet.absoluteFill}>
       {/* 배경은 노치·홈 바 밑까지 */}
-      <View style={[styles.bg, { top: -insets.top, bottom: -insets.bottom }]} pointerEvents="none" />
+      <View style={[styles.bg, { top: -insets.top, bottom: -insets.bottom }]} pointerEvents="none">
+        <Image source={MENU_BG} style={StyleSheet.absoluteFill} resizeMode="cover" />
+        {/* 아래쪽 버튼 자리는 어둡게 깔아 글자·버튼이 잘 보이게 */}
+        <Svg style={StyleSheet.absoluteFill} preserveAspectRatio="none" viewBox="0 0 1 1">
+          <Defs>
+            <LinearGradient id="scrim" x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0" stopColor={NIGHT_BG} stopOpacity={0.15} />
+              <Stop offset="0.55" stopColor={NIGHT_BG} stopOpacity={0.1} />
+              <Stop offset="1" stopColor={NIGHT_BG} stopOpacity={0.75} />
+            </LinearGradient>
+          </Defs>
+          <Rect x="0" y="0" width="1" height="1" fill="url(#scrim)" />
+        </Svg>
+      </View>
 
       <View style={styles.column}>
         <View style={styles.topBar}>
@@ -111,7 +127,7 @@ const styles = StyleSheet.create({
   coinText: { fontFamily: FONT.button, fontSize: 18, color: INK },
   round: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#ffffff', borderWidth: BORDER, borderColor: INK, alignItems: 'center', justifyContent: 'center' },
   logo: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6 },
-  tagline: { fontFamily: FONT.body, fontSize: 14, color: '#b8c2e6', marginTop: 8 },
+  tagline: { fontFamily: FONT.body, fontSize: 14, color: '#ffffff', marginTop: 8, textShadowColor: '#000000', textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },
   bottom: { gap: 10 },
   error: { fontFamily: FONT.body, fontSize: 13, color: '#fecaca', textAlign: 'center' },
   toast: { position: 'absolute', top: 70, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6 },
