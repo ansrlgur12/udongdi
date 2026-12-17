@@ -43,11 +43,16 @@ interface KakaoResponse {
 /** [서쪽 경도, 남쪽 위도, 동쪽 경도, 북쪽 위도] */
 type Rect = [number, number, number, number]
 
-/** 카카오 장소를 가게 크기로. 가게가 아니면 null */
-export function classifyKakao(p: Pick<KakaoPlace, 'category_name' | 'category_group_code'>): StoreKind | null {
+/**
+ * 가게 출처별 분류는 편의점(small)과 마트(mid)까지만 가른다.
+ * 대형마트는 이름·업종과 상관없이 가게를 붙인 건물 넓이로 정한다 (defense.service.ts sizeByBuilding)
+ */
+export type SpotKind = Exclude<StoreKind, 'big'>
+
+/** 카카오 장소를 편의점/마트로. 가게가 아니면 null */
+export function classifyKakao(p: Pick<KakaoPlace, 'category_name' | 'category_group_code'>): SpotKind | null {
   if (p.category_group_code === 'CS2') return 'small'
-  if (p.category_name.includes('대형마트')) return 'big'
-  if (p.category_group_code === 'MT1' || p.category_name.includes('슈퍼마켓')) return 'mid'
+  if (p.category_group_code === 'MT1' || p.category_name.includes('슈퍼마켓') || p.category_name.includes('대형마트')) return 'mid'
   return null
 }
 
@@ -114,6 +119,8 @@ const SEED_DIR = path.resolve(import.meta.dirname, '../../../seed')
 export const SHOP_FILES = { osm: 'osm-shops.json.gz', sbiz: 'sbiz-shops.json.gz' } as const
 export type ShopFileSource = keyof typeof SHOP_FILES
 export const OSM_SHOPS_FILE = path.join(SEED_DIR, SHOP_FILES.osm)
+/** 주차장 안 길 (features/defense/parking.ts가 읽는다) */
+export const OSM_PARKING_FILE = path.join(SEED_DIR, 'osm-parking.json.gz')
 export const SBIZ_SHOPS_FILE = path.join(SEED_DIR, SHOP_FILES.sbiz)
 
 const loaded = new Map<ShopFileSource, ShopRow[] | null>()
@@ -147,36 +154,24 @@ export async function fileStores(source: ShopFileSource, center: LatLng, radiusM
   return out
 }
 
-/** 대형마트로 치는 이름 (OSM에는 매장 크기 정보가 드물어서). 같은 이름의 작은 매장은 뺀다 */
-/** 하나로마트는 지점 대부분이 동네 슈퍼 크기라 이름으로 치지 않는다 (넓이 3,000㎡ 이상이면 대형마트) */
-// 이름 앞에 다른 한글이 붙으면(케이마트, 오케이마트, 스카이마트) 이마트가 아니다
-const BIG_NAME = /(^|[^가-힣])(이마트|홈플러스|롯데마트|코스트코|트레이더스|메가마트|빅마켓)/
-const SMALL_SUFFIX = /에브리데이|익스프레스|슈퍼|편의점/
-
-/** OSM 가게 태그를 가게 크기로. 가게가 아니면 null. areaM2: 가게가 건물로 그려져 있으면 그 넓이 */
-export function classifyOsm(tags: Record<string, string>, areaM2: number): StoreKind | null {
+/** OSM 가게 태그를 편의점/마트로. 가게가 아니면 null */
+export function classifyOsm(tags: Record<string, string>): SpotKind | null {
   const shop = tags.shop
-  const name = tags.name ?? ''
   // 이마트24는 편의점인데 supermarket으로 그려진 곳이 있다
-  if (shop === 'convenience' || /이마트\s?24/.test(name)) return 'small'
-  if (shop === 'wholesale') return 'big'
-  if (shop === 'supermarket') {
-    if (areaM2 >= 3000 || (BIG_NAME.test(name) && !SMALL_SUFFIX.test(name))) return 'big'
-    return 'mid'
-  }
+  if (shop === 'convenience' || /이마트\s?24/.test(tags.name ?? '')) return 'small'
+  if (shop === 'supermarket' || shop === 'wholesale') return 'mid'
   return null
 }
 
 /**
  * 소상공인 상가(상권)정보 한 줄을 가게 크기로. 가게가 아니면 null.
- * 업종 이름(상권업종소분류명, 표준산업분류명)으로 고른다. 매장 넓이가 없어서 대형마트는 업종 이름이나 상호로 가른다.
+ * 업종 이름(상권업종소분류명, 표준산업분류명)으로 편의점/마트를 고른다.
  */
-export function classifySbiz(r: { category: string; industry: string; name: string }): StoreKind | null {
+export function classifySbiz(r: { category: string; industry: string; name: string }): SpotKind | null {
   const kinds = `${r.category} ${r.industry}`
   if (kinds.includes('편의점')) return 'small'
   // 이마트24가 슈퍼마켓으로 등록된 곳
   if (kinds.includes('슈퍼마켓') && /이마트\s?24/.test(r.name)) return 'small'
-  if (/대형\s?마트|대형\s?종합\s?소매|창고형/.test(kinds)) return 'big'
-  if (kinds.includes('슈퍼마켓')) return BIG_NAME.test(r.name) && !SMALL_SUFFIX.test(r.name) ? 'big' : 'mid'
+  if (/슈퍼마켓|대형\s?마트|대형\s?종합\s?소매|창고형/.test(kinds)) return 'mid'
   return null
 }

@@ -164,12 +164,10 @@ const top = (m: Map<string, number>, n: number) =>
     .join('\n')
 console.log(`\n걸린 업종 (소분류 | 표준산업분류):\n${top(hitKinds, 15)}`)
 console.log(`\n상호에 마트·편의점·슈퍼가 있는데 뺀 업종 (많은 순):\n${top(missKinds, 15)}`)
-const bigNames = new Map<string, number>()
-for (const r of rows) if (r[0] === 'big') bump(bigNames, r[3].split(' ')[0])
-console.log(`\n대형마트 상호 (많은 순):\n${top(bigNames, 15)}\n`)
+console.log('')
 
 await mkdir(path.dirname(SBIZ_SHOPS_FILE), { recursive: true })
 await writeFile(SBIZ_SHOPS_FILE, gzipSync(JSON.stringify(rows)))
 const count = (k: string) => rows.filter((r) => r[0] === k).length
 log(`전체 ${total.toLocaleString()}줄, 좌표 이상 ${badCoord}`)
-log(`완료: ${SBIZ_SHOPS_FILE} — 편의점 ${count('small')}, 마트 ${count('mid')}, 대형마트 ${count('big')}`)
+log(`완료: ${SBIZ_SHOPS_FILE} — 편의점 ${count('small')}, 마트 ${count('mid')} (대형마트는 서버가 건물 넓이로 가른다)`)

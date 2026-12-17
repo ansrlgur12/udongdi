@@ -1,15 +1,21 @@
 import { gunzipSync } from 'node:zlib'
-import type { DefenseMap, DefenseStore, LatLng, NodeId, SceneryTile, Vec2 } from '@udongdi/shared/types'
+import type { DefenseMap, DefenseStore, LatLng, NodeId, SceneryTile, StoreKind, Vec2 } from '@udongdi/shared/types'
 import { DEFENSE_RADIUS_M } from '@udongdi/shared/config'
 import { parseTileKey, project, tileFlatToLocal, tilesAround } from '@udongdi/shared/geo'
 import { HttpError } from '../../common/http-error'
 import { assertTilesReady, latLngInRegion, readTileGz } from '../map/tile-store'
 import { readRoadTiles } from '../road/area'
 import { buildDefenseGraph } from './defense-graph'
+import { dropParking } from './parking'
 import { fileStores, kakaoStores, type StoreSpot } from './stores'
 
 /** 가게 좌표에서 이보다 먼 건물에는 붙이지 않는다 */
 const BUILDING_SNAP_M = 30
+/**
+ * 마트를 붙인 건물 바닥 넓이가 이 이상이면 대형마트 (이름·업종은 안 본다).
+ * 법의 대형마트 기준(매장면적 3,000㎡)에 맞췄다. 편의점은 넓이와 상관없이 편의점
+ */
+export const BIG_MART_AREA_M2 = 3000
 /**
  * 같은 동네를 다시 열 때 길·건물·OSM 가게는 서버 메모리에 잠깐 들고 있는다 (6시간).
  * 카카오 로컬 API 결과는 저장·캐싱이 허용되지 않아(실시간 호출만) 여기에 넣지 않고 매번 새로 부른다.
@@ -19,6 +25,7 @@ const CACHE_SIZE = 20
 
 interface AreaBase {
   graph: ReturnType<typeof buildDefenseGraph>
+  notes: string[]
   buildings: Building[]
   /** 파일에서 읽은 가게 (OSM, 상가정보). 파일이 없으면 null */
   osm: DefenseStore[] | null
@@ -106,16 +113,30 @@ export function attachBuilding(buildings: Building[], p: Vec2): DefenseStore['bu
 /**
  * 1단계 지도 검증용: 맵 중심 반경 DEFENSE_RADIUS_M 안의 막기용 도로 그래프와 가게 (카카오·OSM·상가정보, 비교용).
  */
+/** 닫힌 윤곽 [x, y, ...] 넓이 (㎡) */
+export function ringArea(ring: number[]): number {
+  let a = 0
+  for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) a += ring[j] * ring[i + 1] - ring[i] * ring[j + 1]
+  return Math.abs(a) / 2
+}
+
+/** 편의점은 그대로, 마트는 붙인 건물 넓이로 마트/대형마트. 건물이 없으면 마트 */
+export function sizeByBuilding(kind: StoreKind, building: DefenseStore['building']): StoreKind {
+  if (kind === 'small') return 'small'
+  return building && ringArea(building.ring) >= BIG_MART_AREA_M2 ? 'big' : 'mid'
+}
+
 function toStore(s: StoreSpot, center: LatLng, buildings: Building[]): DefenseStore {
   const p = project(s, center)
+  const building = attachBuilding(buildings, p)
   return {
     source: s.source,
-    kind: s.kind,
+    kind: sizeByBuilding(s.kind, building),
     name: s.name,
     category: s.category,
     x: Math.round(p.x * 10) / 10,
     y: Math.round(p.y * 10) / 10,
-    building: attachBuilding(buildings, p),
+    building,
   }
 }
 
@@ -128,10 +149,12 @@ async function areaBase(center: LatLng, radius: number): Promise<AreaBase> {
   const positions = new Map<NodeId, Vec2>()
   const segments: Array<[NodeId, NodeId, string]> = []
   await readRoadTiles(keys, center, positions, segments, new Set())
-  const graph = buildDefenseGraph(positions, segments, radius)
+  const parking = await dropParking(segments)
+  const graph = buildDefenseGraph(positions, parking?.kept ?? segments, radius)
   const buildings = await readBuildings(keys, center)
   const fromFile = async (source: 'osm' | 'sbiz') => (await fileStores(source, center, radius))?.map((s) => toStore(s, center, buildings)) ?? null
-  const base: AreaBase = { graph, buildings, osm: await fromFile('osm'), sbiz: await fromFile('sbiz') }
+  const notes = [parking ? `주차장 안 길 ${parking.dropped}토막 뺌` : '주차장 길 파일이 없어요 (npm run osm:shops -w server)']
+  const base: AreaBase = { graph, notes, buildings, osm: await fromFile('osm'), sbiz: await fromFile('sbiz') }
   cache.set(cacheKey, { at: Date.now(), base })
   if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!)
   return base
@@ -146,7 +169,7 @@ export async function defenseMap(center: LatLng): Promise<DefenseMap> {
   const radius = DEFENSE_RADIUS_M
   const base = await areaBase(center, radius)
 
-  const notes: string[] = []
+  const notes: string[] = [...base.notes]
   const stores: DefenseStore[] = []
   const key = process.env.KAKAO_REST_API_KEY
   if (key) {

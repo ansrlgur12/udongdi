@@ -10,7 +10,7 @@
     "test": "vitest run --passWithNoTests",
     "osm:download": "tsx scripts/download-osm.ts",
     "osm:tiles": "node --max-old-space-size=6144 --import tsx scripts/build-tiles.ts",
-    "osm:shops": "node --env-file-if-exists=.env --import tsx scripts/build-shops.ts",
+    "osm:shops": "node --max-old-space-size=6144 --env-file-if-exists=.env --import tsx scripts/build-shops.ts",
     "sbiz:shops": "node --env-file-if-exists=.env --import tsx scripts/build-sbiz.ts",
     "terrain:prebuild": "tsx scripts/prebuild-terrain.ts"
   },

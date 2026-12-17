@@ -30,9 +30,11 @@ pm2 restart udongdi
 ## 실패로 보는 것
 
 - **샘**: 분명히 막았는데 막은 안쪽에 빨간 길이 남는다 → 어디로 새는지 캡처 (공원 길, 아파트 단지 안 길, 지하차도, 고가 아래 등)
+- **주차장 길이 남음**: 마트 주차장 통로가 여전히 빨간 격자로 보인다 (OSM에 주차장 태그가 없는 곳)
 - **너무 넓게 막힘**: 바리게이트 하나가 옆 골목까지 끊는다 (흰색이 엉뚱한 길에 생김)
 - **가게 부족**: 상가정보·OSM 합쳐도 (카카오는 게임에 못 씀) 점령할 가게가 3곳이 안 된다
 - **가게 위치가 틀림**: 가게 윤곽이 엉뚱한 건물에 붙는다
+- **대형마트가 틀림**: 큰 건물(주상복합, 아파트 상가, 오피스) 1층 슈퍼가 주황(대형마트)이 되거나, 큰 마트가 보라(마트)로 남는다
 
 ## 기록
 
@@ -51,9 +53,10 @@ pm2 restart udongdi
 | --- | --- | --- |
 | 맵 반경 | 2km | `shared/config` `DEFENSE_RADIUS_M` |
 | 뺀 길 종류 | footway, path, steps, cycleway, bridleway, pedestrian, corridor | `server/src/features/defense/defense-graph.ts` |
+| 뺀 주차장 길 | service 중 parking_aisle·drive-through, 또는 가운데가 지상 주차장 윤곽 안 (입구 길은 남김) | `scripts/build-shops.ts` → `seed/osm-parking.json.gz` |
 | 바리게이트 반 길이 | 큰길 18m, 골목 6m | `shared/defense` `BARRICADE_HALF_WIDTH_M` |
 | 가게를 건물에 붙이는 거리 | 30m | `defense.service.ts` `BUILDING_SNAP_M` |
-| 대형마트 (OSM) | 건물 넓이 3,000㎡ 이상 또는 대형마트 이름 | `stores.ts` `classifyOsm` |
+| 대형마트 | 마트를 붙인 건물 바닥 넓이 3,000㎡ 이상 (이름·업종 안 봄, 편의점은 제외) | `defense.service.ts` `BIG_MART_AREA_M2` |
 
 ## 카카오 약관 (확인함)
 
