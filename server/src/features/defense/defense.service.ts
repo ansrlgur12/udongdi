@@ -10,11 +10,20 @@ import { kakaoStores, osmStores, type StoreSpot } from './stores'
 
 /** 가게 좌표에서 이보다 먼 건물에는 붙이지 않는다 */
 const BUILDING_SNAP_M = 30
-/** 같은 동네를 다시 열 때 카카오를 다시 부르지 않게 잠깐 들고 있는다 (서버 메모리에만, 6시간) */
+/**
+ * 같은 동네를 다시 열 때 길·건물·OSM 가게는 서버 메모리에 잠깐 들고 있는다 (6시간).
+ * 카카오 로컬 API 결과는 저장·캐싱이 허용되지 않아(실시간 호출만) 여기에 넣지 않고 매번 새로 부른다.
+ */
 const CACHE_MS = 6 * 60 * 60 * 1000
 const CACHE_SIZE = 20
 
-const cache = new Map<string, { at: number; map: DefenseMap }>()
+interface AreaBase {
+  graph: ReturnType<typeof buildDefenseGraph>
+  buildings: Building[]
+  osm: DefenseStore[] | null
+}
+
+const cache = new Map<string, { at: number; base: AreaBase }>()
 
 interface Building {
   height: number
@@ -95,55 +104,64 @@ export function attachBuilding(buildings: Building[], p: Vec2): DefenseStore['bu
 /**
  * 1단계 지도 검증용: 맵 중심 반경 DEFENSE_RADIUS_M 안의 막기용 도로 그래프와 가게 (카카오·OSM 둘 다, 비교용).
  */
-export async function defenseMap(center: LatLng): Promise<DefenseMap> {
+function toStore(s: StoreSpot, center: LatLng, buildings: Building[]): DefenseStore {
+  const p = project(s, center)
+  return {
+    source: s.source,
+    kind: s.kind,
+    name: s.name,
+    category: s.category,
+    x: Math.round(p.x * 10) / 10,
+    y: Math.round(p.y * 10) / 10,
+    building: attachBuilding(buildings, p),
+  }
+}
+
+async function areaBase(center: LatLng, radius: number): Promise<AreaBase> {
   const cacheKey = `${center.lat.toFixed(5)},${center.lng.toFixed(5)}`
   const hit = cache.get(cacheKey)
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.map
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.base
 
-  await assertTilesReady()
-  if (!(await latLngInRegion(center))) throw new HttpError(404, '대한민국 밖은 맵으로 쓸 수 없습니다')
-  const radius = DEFENSE_RADIUS_M
   const keys = tilesAround(center, radius + 100)
-
   const positions = new Map<NodeId, Vec2>()
   const segments: Array<[NodeId, NodeId, string]> = []
   await readRoadTiles(keys, center, positions, segments, new Set())
   const graph = buildDefenseGraph(positions, segments, radius)
+  const buildings = await readBuildings(keys, center)
+  const osmSpots = await osmStores(center, radius)
+  const osm = osmSpots ? osmSpots.map((s) => toStore(s, center, buildings)) : null
+
+  const base: AreaBase = { graph, buildings, osm }
+  cache.set(cacheKey, { at: Date.now(), base })
+  if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!)
+  return base
+}
+
+/**
+ * 1단계 지도 검증용: 맵 중심 반경 DEFENSE_RADIUS_M 안의 막기용 도로 그래프와 가게 (카카오·OSM 둘 다, 비교용).
+ */
+export async function defenseMap(center: LatLng): Promise<DefenseMap> {
+  await assertTilesReady()
+  if (!(await latLngInRegion(center))) throw new HttpError(404, '대한민국 밖은 맵으로 쓸 수 없습니다')
+  const radius = DEFENSE_RADIUS_M
+  const base = await areaBase(center, radius)
 
   const notes: string[] = []
-  const spots: StoreSpot[] = []
+  const stores: DefenseStore[] = []
   const key = process.env.KAKAO_REST_API_KEY
   if (key) {
     try {
       const kakao = await kakaoStores(center, radius, key)
-      spots.push(...kakao.stores)
-      notes.push(`카카오 검색 ${kakao.calls}번 호출`)
+      stores.push(...kakao.stores.map((s) => toStore(s, center, base.buildings)))
+      notes.push(`카카오 검색 ${kakao.calls}번 호출 (저장 안 함, 매번 새로 부름)`)
     } catch (err) {
       notes.push(`카카오 가게 검색 실패: ${(err as Error).message}`)
     }
   } else {
     notes.push('서버에 KAKAO_REST_API_KEY가 없어 카카오 가게를 못 찾았어요')
   }
-  const osm = await osmStores(center, radius)
-  if (osm) spots.push(...osm)
+  if (base.osm) stores.push(...base.osm)
   else notes.push('OSM 가게 파일이 없어요 (서버에서 npm run osm:shops -w server)')
 
-  const buildings = await readBuildings(keys, center)
-  const stores: DefenseStore[] = spots.map((s) => {
-    const p = project(s, center)
-    return {
-      source: s.source,
-      kind: s.kind,
-      name: s.name,
-      category: s.category,
-      x: Math.round(p.x * 10) / 10,
-      y: Math.round(p.y * 10) / 10,
-      building: attachBuilding(buildings, p),
-    }
-  })
-
-  const map: DefenseMap = { origin: center, radiusM: radius, ...graph, stores, notes }
-  cache.set(cacheKey, { at: Date.now(), map })
-  if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!)
-  return map
+  return { origin: center, radiusM: radius, ...base.graph, stores, notes }
 }
