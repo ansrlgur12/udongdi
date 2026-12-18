@@ -10,5 +10,7 @@ const channel = process.argv[3] ?? 'preview'
 const env = { ...process.env, EXPO_PUBLIC_API_URL: 'https://udongdi.kihyuk.site' }
 if (channel === 'production') env.EXPO_PUBLIC_ADS_ENV = 'production'
 
-const r = spawnSync('npx', ['eas-cli@latest', 'update', '--channel', channel, '--message', message], { stdio: 'inherit', env, shell: true })
+// shell: true(윈도우에서 npx를 찾으려면 필요)는 인자를 띄어쓰기로 다시 끊으니, 메시지는 따옴표로 감싼다
+const quoted = `"${message.replace(/"/g, "'")}"`
+const r = spawnSync('npx', ['eas-cli@latest', 'update', '--channel', channel, '--message', quoted], { stdio: 'inherit', env, shell: true })
 process.exit(r.status ?? 1)
