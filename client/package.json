@@ -8,12 +8,13 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "typecheck": "tsc --noEmit",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "update": "node scripts/update.mjs"
   },
   "dependencies": {
-    "@udongdi/shared": "^0.0.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-three/fiber": "^9.8.2",
+    "@udongdi/shared": "^0.0.0",
     "expo": "~58.0.23",
     "expo-asset": "~58.0.20",
     "expo-audio": "~58.0.11",
@@ -26,6 +27,7 @@
     "expo-splash-screen": "~58.0.14",
     "expo-status-bar": "~58.0.4",
     "expo-tracking-transparency": "~58.0.2",
+    "expo-updates": "~58.0.21",
     "react": "19.3.0",
     "react-native": "0.88.1",
     "react-native-gesture-handler": "~3.3.0",

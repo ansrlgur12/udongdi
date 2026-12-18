@@ -1,0 +1,14 @@
+// 앱을 다시 빌드하지 않고 JS 코드만 폰에 보낸다 (EAS Update).
+// 쓰는 법: npm run update -- "바꾼 내용"            → preview 채널 (개발용 빌드)
+//         npm run update -- "바꾼 내용" production  → production 채널 (출시 빌드)
+// 네이티브 라이브러리를 새로 넣거나 app.json의 플러그인·권한을 바꾸면 업데이트로는 안 되고 다시 빌드해야 한다.
+// 그때는 app.json의 version을 올린다 (runtimeVersion이 앱 버전을 따라가서, 옛 빌드에 새 코드가 가지 않게).
+import { spawnSync } from 'node:child_process'
+
+const message = process.argv[2] ?? '업데이트'
+const channel = process.argv[3] ?? 'preview'
+const env = { ...process.env, EXPO_PUBLIC_API_URL: 'https://udongdi.kihyuk.site' }
+if (channel === 'production') env.EXPO_PUBLIC_ADS_ENV = 'production'
+
+const r = spawnSync('npx', ['eas-cli@latest', 'update', '--channel', channel, '--message', message], { stdio: 'inherit', env, shell: true })
+process.exit(r.status ?? 1)

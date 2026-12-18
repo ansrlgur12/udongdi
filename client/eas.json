@@ -7,14 +7,16 @@
       "distribution": "internal",
       "env": {
         "EXPO_PUBLIC_API_URL": "https://udongdi.kihyuk.site"
-      }
+      },
+      "channel": "preview"
     },
     "production": {
       "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_API_URL": "https://udongdi.kihyuk.site",
         "EXPO_PUBLIC_ADS_ENV": "production"
-      }
+      },
+      "channel": "production"
     }
   },
   "submit": {

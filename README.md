@@ -110,7 +110,16 @@ npm test
 | 서버 | Node.js 24 + Express, 요청 검증 zod |
 | DB | SQLite (`node:sqlite`, `server/data/records.db`: 게스트·연구소 돈·출석·미션) |
 | 광고 | AdMob 보상형·전면, UMP 동의 → iOS ATT |
-| 빌드·배포 | EAS Build / Submit, nginx + PM2 |
+| 빌드·배포 | EAS Build / Submit / Update, nginx + PM2 |
+
+**빌드는 아낀다 (EAS 무료 빌드는 한 달 횟수 제한).** JS 코드만 바뀌면 빌드하지 않고 업데이트로 보낸다:
+
+```
+cd client
+npm run update -- "바꾼 내용"     # preview 빌드가 깔린 폰에 보낸다 (앱을 껐다 켜면 받고, 한 번 더 켜면 적용)
+```
+
+다시 빌드해야 하는 때: 네이티브 라이브러리를 새로 넣거나, `app.json`의 플러그인·권한·아이콘을 바꿀 때. 그때는 `app.json`의 `version`을 올리고 빌드한다 (업데이트는 같은 `version` 빌드에만 간다).
 
 판 계산(몬스터·웨이브·인컴·전투)은 몬스터가 수백 마리라 폰에서 한다. 3단계에서 `shared/sim`에 같은 입력이면 어느 기기에서든 같은 결과가 나오는 명령 방식으로 만든다 (나중의 협동 멀티·랭킹 확인을 같은 코드로). 서버는 지도·가게 데이터, 저장, 연구소 돈, 랭킹만 맡는다.
 
