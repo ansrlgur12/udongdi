@@ -20,3 +20,6 @@ Thumbs.db
 # 푸시(FCM) 서비스 계정 키 — 비밀이라 올리지 않는다 (deploy/PUSH.md)
 *service-account*.json
 *firebase-adminsdk*.json
+
+# 루트에서 expo 명령을 돌리면 생긴다
+.expo/
