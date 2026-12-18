@@ -29,7 +29,7 @@ function Bar({ value, max, color }: { value: number; max: number; color: string 
 export function PlayHud({ rig }: { rig: CameraRig }) {
   const closePlay = useGame((s) => s.closePlay)
   const center = useGame((s) => s.center)
-  const { status, error, snap, speed, toast, menu, choose, closeMenu, nextSpeed, restart, start, steer } = usePlay()
+  const { status, error, snap, speed, toast, menu, rallyFrom, choose, closeMenu, cancelRally, nextSpeed, restart, start, steer } = usePlay()
 
   // 알림은 잠깐 보이고 사라진다
   const [shownToast, setShownToast] = useState<string | null>(null)
@@ -123,6 +123,18 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
       {shownToast && (
         <View pointerEvents="none" style={styles.toastWrap}>
           <Text style={styles.toast}>{shownToast}</Text>
+        </View>
+      )}
+
+      {/* 병력 이동: 길을 탭할 때까지 떠 있다 */}
+      {rallyFrom !== null && !over && (
+        <View style={styles.rallyWrap} pointerEvents="box-none">
+          <View style={styles.rallyBar}>
+            <Text style={styles.rallyText}>병력이 갈 길을 탭하세요</Text>
+            <Pressable onPress={cancelRally} hitSlop={8}>
+              <Text style={styles.rallyCancel}>취소</Text>
+            </Pressable>
+          </View>
         </View>
       )}
 
@@ -223,6 +235,10 @@ const styles = StyleSheet.create({
   optionDetail: { fontFamily: FONT.body, fontSize: 11, color: '#5b6593' },
   cost: { fontFamily: FONT.button, fontSize: 15, color: INK },
   costShort: { color: '#dc2626' },
+  rallyWrap: { position: 'absolute', left: 0, right: 0, top: 110, alignItems: 'center' },
+  rallyBar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, borderWidth: BORDER, borderColor: INK, backgroundColor: '#ccfbf1' },
+  rallyText: { fontFamily: FONT.button, fontSize: 14, color: INK },
+  rallyCancel: { fontFamily: FONT.button, fontSize: 14, color: '#b91c1c' },
   toastWrap: { position: 'absolute', left: 0, right: 0, top: 150, alignItems: 'center' },
   toast: { fontFamily: FONT.button, fontSize: 14, color: '#ffffff', backgroundColor: 'rgba(23,28,58,0.85)', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, overflow: 'hidden' },
   stick: { position: 'absolute', left: 16, bottom: 24 },

@@ -107,6 +107,14 @@ const BARRACKS_GEO = (() => {
 })()
 const TOWER_MAT = new MeshLambertMaterial({ color: PLAY_COLORS.tower })
 const BARRACKS_MAT = new MeshLambertMaterial({ color: PLAY_COLORS.barracks })
+/** 병력이 모이는 곳 깃대 */
+const RALLY_GEO = (() => {
+  const pole = new CylinderGeometry(0.5, 0.5, 9, 6)
+  pole.translate(0, 4.5, 0)
+  const flag = new BoxGeometry(4, 2.5, 0.3)
+  flag.translate(2, 7.7, 0)
+  return mergeGeometries([pole.toNonIndexed(), flag.toNonIndexed()])!
+})()
 
 function ringSegs(ring: number[], out: Array<[Vec2, Vec2]> = []) {
   for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) out.push([{ x: ring[j], y: ring[j + 1] }, { x: ring[i], y: ring[i + 1] }])
@@ -231,11 +239,17 @@ const Structures = memo(function Structures({ world, width }: { world: World; wi
   const built = useMemo(() => {
     const game = usePlay.getState().game
     if (!game) return []
-    const out: Array<{ i: number; kind: 1 | 2; x: number; y: number; h: number }> = []
+    const out: Array<{ i: number; kind: 1 | 2; x: number; y: number; h: number; rally: { x: number; y: number; h: number } | null }> = []
     game.state.buildings.forEach((b, i) => {
       if (b.kind === 0) return
       const w = world.buildings[i]
-      out.push({ i, kind: b.kind, x: w.x, y: w.y, h: heightAt(w.x, w.y) + w.height })
+      let rally = null
+      if (b.kind === 2 && b.owner === 0 && b.rally) {
+        const at = { x: 0, y: 0 }
+        posXY(world, b.rally.e, b.rally.o, at)
+        rally = { ...at, h: heightAt(at.x, at.y) }
+      }
+      out.push({ i, kind: b.kind, x: w.x, y: w.y, h: heightAt(w.x, w.y) + w.height, rally })
     })
     return out
   }, [world, version])
@@ -247,6 +261,7 @@ const Structures = memo(function Structures({ world, width }: { world: World; wi
       {built.map((t) => (
         <mesh key={t.i} geometry={t.kind === 1 ? TOWER_GEO : BARRACKS_GEO} material={t.kind === 1 ? TOWER_MAT : BARRACKS_MAT} position={[t.x, t.h, -t.y]} />
       ))}
+      {built.map((t) => t.rally && <mesh key={`r${t.i}`} geometry={RALLY_GEO} material={BARRACKS_MAT} position={[t.rally.x, t.rally.h, -t.rally.y]} />)}
     </>
   )
 })
@@ -321,8 +336,12 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
     const far = rig.distance > DOT_DISTANCE_M
 
     /** 틱 사이 보간한 위치 */
-    const place = (obj: object, pos: { e: number; o: number }) => {
-      posXY(world, pos.e, pos.o, cur)
+    const place = (obj: object, pos: { e: number; o: number } | null, fx = 0, fy = 0) => {
+      if (pos) posXY(world, pos.e, pos.o, cur)
+      else {
+        cur.x = fx
+        cur.y = fy
+      }
       const prev = prevXY.get(obj)
       const x = prev ? prev.x + (cur.x - prev.x) * alpha : cur.x
       const y = prev ? prev.y + (cur.y - prev.y) * alpha : cur.y
@@ -390,7 +409,8 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
     // 캐릭터: 크게, 카메라가 따라간다
     const me = state.players[0]
     if (me.alive) {
-      const p = place(me, me.pos)
+      // 캐릭터는 길 밖도 다닌다 (x, y가 실제 자리)
+      const p = place(me, null, me.x, me.y)
       write(meshes.player, 0, p.x, p.y, p.dx, p.dy, far ? 10 : 2.6)
       meshes.player.count = 1
       followTarget.set(p.x, heightAt(p.x, p.y), -p.y)

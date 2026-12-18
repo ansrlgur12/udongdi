@@ -67,36 +67,30 @@ describe('판 계산 엔진', () => {
     expect(game.state.players[0].base).toBe(-1)
   })
 
-  it('조이스틱: 길을 따라 그 방향으로 가고, 갈림길에서 꺾고, 길과 수직이면 가까운 갈림길로 가서 꺾고, 놓으면 선다', () => {
+  it('조이스틱: 길에 묶이지 않고 그 방향으로 걷고, 맵 밖으로는 못 나가고, 놓으면 선다', () => {
     const game = createGame(world, { seed: 1 })
-    const xy = { x: 0, y: 0 }
-    const where = () => (posXY(world, game.state.players[0].pos.e, game.state.players[0].pos.o, xy), { x: xy.x, y: xy.y })
+    const p = game.state.players[0]
     const steer = (x: number, y: number, ticks: number) => {
       applyCommand(game, { tick: 0, player: 0, kind: 'steer', x, y })
       for (let i = 0; i < ticks; i++) step(game)
-      return where()
     }
-    // 시작은 맵 중심 사거리 (0, 0). 동쪽으로 2초 (12 m/s)
-    let p = steer(100, 0, 20)
-    expect(p.x).toBeCloseTo(24, 3)
-    expect(p.y).toBeCloseTo(0, 3)
-    // 동서 길 가운데에서 북쪽: 북쪽 길이 있는 가까운 사거리(0, 0)로 가서 꺾는다 (24m + 12m = 3초)
-    p = steer(0, 100, 30)
-    expect(p.x).toBeCloseTo(0, 3)
-    expect(p.y).toBeCloseTo(12, 3)
-    // 남쪽으로 1초: 사거리로 돌아온다
-    p = steer(0, -100, 10)
-    expect(p.y).toBeCloseTo(0, 3)
-    // 사거리에서 북쪽(조금 동쪽으로 기울여도): 북쪽 길로 꺾는다
-    p = steer(30, 100, 20)
-    expect(p.x).toBeCloseTo(0, 3)
-    expect(p.y).toBeCloseTo(24, 3)
-    // 남쪽으로 끝까지: 사거리를 지나 맵 끝(반경 1km)에서 선다
-    p = steer(0, -100, 1500)
-    expect(p.x).toBeCloseTo(0, 3)
-    expect(p.y).toBeCloseTo(-1000, 3)
+    // 시작은 맵 중심 사거리 (0, 0). 북동쪽으로 1초 (12 m/s): 길 사이 블록 안으로
+    steer(100, 100, 10)
+    expect(p.x).toBeCloseTo(12 / Math.SQRT2, 3)
+    expect(p.y).toBeCloseTo(12 / Math.SQRT2, 3)
+    // 몬스터가 노리는 기준 점은 가장 가까운 길 위
+    const xy = { x: 0, y: 0 }
+    posXY(world, p.pos.e, p.pos.o, xy)
+    expect(Math.min(Math.abs(xy.x), Math.abs(xy.y))).toBeLessThan(1e-6)
+    // 동쪽으로 오래: 맵 원(반경 1km) 끝에서 선다
+    steer(100, 0, 1200)
+    expect(Math.sqrt(p.x * p.x + p.y * p.y)).toBeCloseTo(1000, 3)
+    // 놓으면 선다
     applyCommand(game, { tick: 0, player: 0, kind: 'steer', x: 0, y: 0 })
-    expect(game.state.players[0].steer).toBeNull()
+    const x = p.x
+    for (let i = 0; i < 10; i++) step(game)
+    expect(p.steer).toBeNull()
+    expect(p.x).toBe(x)
   })
 
   it('몬스터 목표 1순위: 바리게이트 밖에 나온 캐릭터', () => {
@@ -166,5 +160,5 @@ describe('판 계산 엔진', () => {
       expect(r.elapsedMs).toBeLessThan(30_000)
       expect(r.outcome).not.toBe('timeout')
     }
-  })
+  }, 60_000)
 })

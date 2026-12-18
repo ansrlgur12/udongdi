@@ -33,8 +33,8 @@ import { FONT_FILES, FONT, NIGHT_BG } from './ui/theme'
 const PICK_VIEW_DISTANCE_M = 350
 /** 동네를 고른 뒤 3D 지도 카메라 (맵이 한눈에 들어오게 조금 멀리) */
 const MAP_CAMERA = { distance: 900, pitch: 0.95 }
-/** 지도 검증 화면: 반경 1km(DEFENSE_RADIUS_M) 원이 다 들어오게 위에서 내려다본다 */
-const VERIFY_CAMERA = { distance: 2700, pitch: 1.35 }
+/** 지도 검증 화면: 반경 DEFENSE_RADIUS_M(500m) 원이 다 들어오게 위에서 내려다본다 */
+const VERIFY_CAMERA = { distance: 1400, pitch: 1.35 }
 /** 게임 중: 캐릭터를 따라가며 주변 길목이 보이게 */
 const PLAY_CAMERA = { distance: 600, pitch: 1.0 }
 

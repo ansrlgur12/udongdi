@@ -72,6 +72,8 @@ export interface MenuOption {
   danger?: boolean
   /** 고른 뒤에도 메뉴를 닫지 않는다 (병력 여러 명 뽑기) */
   keepOpen?: boolean
+  /** 명령 대신 '다음에 탭한 길로 병력 보내기'를 시작한다 (병영 번호) */
+  pickRally?: number
 }
 
 /** 지도에 미리 보여 줄 자리 */
@@ -102,6 +104,8 @@ interface PlayStore {
   speed: Speed
   toast: { text: string; id: number } | null
   menu: Menu | null
+  /** 병력 이동: 이 병영의 병력이 갈 길을 고르는 중 (다음 탭이 길이면 그리로) */
+  rallyFrom: number | null
 
   start: (center: LatLng) => Promise<void>
   restart: () => void
@@ -111,6 +115,7 @@ interface PlayStore {
   /** 메뉴에서 고르기 / 닫기 */
   choose: (option: MenuOption) => void
   closeMenu: () => void
+  cancelRally: () => void
   /** 조이스틱 방향 (로컬 좌표 x 동쪽, y 북쪽. 길이 0이면 선다) */
   steer: (x: number, y: number) => void
   nextSpeed: () => void
@@ -161,7 +166,7 @@ function structureSig(state: GameState): string {
   for (const st of state.stores) s += st.owner + ','
   s += '|'
   state.buildings.forEach((b, i) => {
-    if (b.kind !== 0) s += `${i}:${b.kind},`
+    if (b.kind !== 0) s += `${i}:${b.kind}:${b.rally ? `${b.rally.e}/${b.rally.o}` : ''},`
   })
   return s
 }
@@ -259,6 +264,12 @@ function barracksMenu(b: number, hp: number, mark: MenuMark): Menu {
         cmd: { kind: 'troop', building: b },
         keepOpen: true,
       },
+      {
+        label: '병력 이동',
+        detail: '이 병영 병력이 갈 길을 탭해요',
+        cmd: { kind: 'rally', building: b, e: 0, o: 0 },
+        pickRally: b,
+      },
     ],
   }
 }
@@ -313,9 +324,10 @@ export const usePlay = create<PlayStore>((set, get) => {
     speed: 1,
     toast: null,
     menu: null,
+    rallyFrom: null,
 
     async start(center) {
-      set({ status: 'loading', error: undefined, world: null, game: null, snap: null, speed: 1, toast: null, menu: null })
+      set({ status: 'loading', error: undefined, world: null, game: null, snap: null, speed: 1, toast: null, menu: null, rallyFrom: null })
       try {
         const map = await fetchDefenseMap(center, { kakao: false })
         // 3단계 전 서버는 건물 목록(buildings)을 보내지 않는다
@@ -333,10 +345,10 @@ export const usePlay = create<PlayStore>((set, get) => {
       const world = get().world
       if (!world) return
       const game = newGame(world)
-      set({ game, snap: snapshot(game, -1), version: get().version + 1, toast: null, menu: null })
+      set({ game, snap: snapshot(game, -1), version: get().version + 1, toast: null, menu: null, rallyFrom: null })
     },
 
-    quit: () => set({ status: 'idle', world: null, game: null, snap: null, toast: null, menu: null }),
+    quit: () => set({ status: 'idle', world: null, game: null, snap: null, toast: null, menu: null, rallyFrom: null }),
 
     tapGround(x, y) {
       const game = get().game
@@ -344,6 +356,15 @@ export const usePlay = create<PlayStore>((set, get) => {
       const { world, state } = game
       if (state.phase === 'won' || state.phase === 'lost' || !state.players[0].alive) return
 
+      // 0. 병력 이동 중이면 탭한 길로 보낸다
+      const from = get().rallyFrom
+      if (from !== null) {
+        const road = nearestPos(world, x, y, ROAD_TAP_M, (e) => world.mainEdge[e] === 1)
+        if (!road) return say('병력이 갈 길을 탭해 주세요')
+        set({ rallyFrom: null })
+        if (queue({ kind: 'rally', building: from, e: road.pos.e, o: road.pos.o }, '병영이 없어져서 보낼 수 없어요')) say('병력이 그 길로 가요')
+        return
+      }
       // 1. 가게 건물 안
       const inStore = world.stores.findIndex((s) => s.building && insideRing(s.building.ring, x, y))
       if (inStore >= 0) return set({ menu: storeMenu(game, inStore) })
@@ -390,6 +411,10 @@ export const usePlay = create<PlayStore>((set, get) => {
       const game = get().game
       if (!game) return
       if (option.disabled) return say(option.disabled)
+      if (option.pickRally !== undefined) {
+        set({ menu: null, rallyFrom: option.pickRally })
+        return say('병력이 갈 길을 탭하세요')
+      }
       const short = option.cost !== undefined && game.state.players[0].money < option.cost
       if (!queue(option.cmd, short ? `돈이 모자라요 (${option.label} ${option.cost})` : '지금은 할 수 없어요')) return
       const cmd = option.cmd
@@ -405,6 +430,7 @@ export const usePlay = create<PlayStore>((set, get) => {
     },
 
     closeMenu: () => set({ menu: null }),
+    cancelRally: () => set({ rallyFrom: null }),
 
     steer(x, y) {
       const game = get().game
@@ -436,7 +462,7 @@ export const usePlay = create<PlayStore>((set, get) => {
           // 보간용으로 틱 직전 위치를 적어 둔다
           for (const m of state.monsters) prevXY.set(m, at(world, m.pos))
           for (const t of state.troops) prevXY.set(t, at(world, t.pos))
-          for (const p of state.players) prevXY.set(p, at(world, p.pos))
+          for (const p of state.players) prevXY.set(p, { x: p.x, y: p.y })
           const cmds = pending.map((c) => ({ ...c, tick: state.tick }))
           pending = []
           log.push(...cmds)

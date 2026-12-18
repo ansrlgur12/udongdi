@@ -3,7 +3,7 @@ import { BARRICADE_HALF_WIDTH_M } from '../defense'
 import { SIM } from './config'
 import { buildField, fieldCost, stepOnField, type Cut, type Cuts, type Field, type Goal } from './field'
 import { randomInt } from './rng'
-import { edgeDir, leaveDir, posXY, type Pos, type World } from './world'
+import { edgeDir, nearestPos, posXY, type Pos, type World } from './world'
 
 /**
  * 우동디 판 계산 (화면 없이 돈다). 폰·Node 시뮬레이터·서버 기록 확인이 같은 코드를 쓴다.
@@ -20,6 +20,10 @@ export type Mode = 'wave' | 'infinity'
 export type Phase = 'prep' | 'wave' | 'rest' | 'won' | 'lost'
 
 export interface PlayerState {
+  /** 캐릭터가 서 있는 곳 (길 밖도 된다) */
+  x: number
+  y: number
+  /** 캐릭터에서 가장 가까운 길 위 점 (몬스터가 노리는 곳, 길 지도 계산용) */
   pos: Pos
   hp: number
   money: number
@@ -28,7 +32,7 @@ export interface PlayerState {
   base: number
   /** 가는 곳 (없으면 null) */
   goal: Pos | null
-  /** 조이스틱 방향 (-100~100 정수, 놓으면 null). 있으면 goal보다 먼저 */
+  /** 조이스틱 방향 (-100~100 정수, 놓으면 null). 있으면 goal보다 먼저. 길에 묶이지 않고 그 방향으로 걷는다 */
   steer: { x: number; y: number } | null
   /** 점령하는 가게 (없으면 -1)와 가게 가까이 머문 시간 */
   capturing: number
@@ -153,6 +157,8 @@ interface Cache {
 export function createGame(world: World, opts: { seed: number; mode?: Mode; players?: number; lastWave?: number; bosses?: boolean }): Game {
   const n = opts.players ?? 1
   const start: Pos = startPos(world)
+  const startXY = { x: 0, y: 0 }
+  posXY(world, start.e, start.o, startXY)
   const state: GameState = {
     tick: 0,
     rng: opts.seed | 0,
@@ -166,6 +172,8 @@ export function createGame(world: World, opts: { seed: number; mode?: Mode; play
     zoneTurn: 0,
     bossPending: 0,
     players: Array.from({ length: n }, () => ({
+      x: startXY.x,
+      y: startXY.y,
       pos: { ...start },
       hp: SIM.player.hp,
       money: SIM.startMoney,
@@ -455,9 +463,7 @@ function startWave(game: Game) {
   state.spawnAcc = 0
   state.bossPending = state.bosses && SIM.bosses[state.wave] ? state.wave : 0
   // 스폰 구역: 웨이브가 지날수록 늘어난다. 새 구역은 외곽 노드에서 난수로
-  let want = 0
-  for (const from of SIM.wave.zonesFrom) if (state.wave >= from) want++
-  want = Math.min(want, world.entries.length)
+  const want = Math.min(SIM.wave.zonesFirst + (state.wave - 1) * SIM.wave.zonesPerWave, world.entries.length)
   while (state.zones.length < want) {
     const left = world.entries.filter((v) => !state.zones.includes(v))
     state.zones.push(left[randomInt(state, left.length)])
@@ -486,9 +492,8 @@ function income(game: Game) {
 /** 가게 가운데 점에서 captureRange 안이거나, 가게 앞 길 점에 닿았으면 점령할 수 있다 */
 export function inCaptureRange(world: World, p: PlayerState, store: number): boolean {
   const s = world.stores[store]
-  posXY(world, p.pos.e, p.pos.o, scratch)
-  const px = scratch.x
-  const py = scratch.y
+  const px = p.x
+  const py = p.y
   const r = SIM.player.captureRange
   if (dist2(px, py, s.x, s.y) <= r * r) return true
   posXY(world, s.access.e, s.access.o, scratch)
@@ -496,90 +501,41 @@ export function inCaptureRange(world: World, p: PlayerState, store: number): boo
 }
 const ACCESS_REACH_M = 10
 
-/** 조이스틱 방향이 길과 이만큼(코사인) 맞아야 그 길로 간다 */
-const STEER_TURN = 0.5
-const STEER_KEEP = 0.2
-const EPS = 1e-6
+/** 캐릭터 기준 길 점을 찾는 거리 (이보다 멀리 길에서 떨어질 수는 없다) */
+const ANCHOR_M = 120
 
-/**
- * 조이스틱: 길을 따라 그 방향으로 간다. 갈림길에서는 방향에 가장 맞는 길로 꺾고, 맞는 길이 없으면 선다.
- * (캐릭터는 바리게이트를 넘어 다닌다)
- */
-function steerMove(world: World, p: PlayerState, dist: number) {
+/** 조이스틱: 그 방향으로 자유롭게 걷는다 (맵 원 안에서). 기준 길 점은 가장 가까운 (맵 중심과 이어진) 길 */
+function freeMove(world: World, p: PlayerState, dist: number) {
   const st = p.steer!
   const l = Math.sqrt(st.x * st.x + st.y * st.y)
-  const sx = st.x / l
-  const sy = st.y / l
-  let left = dist
-  for (let guard = 0; guard < 16 && left > EPS; guard++) {
-    let { e, o } = p.pos
-    const len = world.edgeLen[e]
-    let forward: number
-    if (o <= EPS || o >= len - EPS) {
-      // 갈림길(노드): 가장 맞는 길로
-      const node = o <= EPS ? world.edgeA[e] : world.edgeB[e]
-      let best = -1
-      let bestDot = STEER_TURN
-      for (const e2 of world.adj[node]) {
-        const d = leaveDir(world, e2, node)
-        const dot = d.dx * sx + d.dy * sy
-        if (dot > bestDot) {
-          bestDot = dot
-          best = e2
-        }
-      }
-      if (best < 0) return
-      e = best
-      if (world.edgeA[e] === node) {
-        o = 0
-        forward = 1
-      } else {
-        o = world.edgeLen[e]
-        forward = -1
-      }
-      p.pos = { e, o }
-    } else {
-      const d = edgeDir(world, e, o)
-      const dot = d.dx * sx + d.dy * sy
-      if (dot > STEER_KEEP) forward = 1
-      else if (dot < -STEER_KEEP) forward = -1
-      else {
-        // 길과 거의 수직: 그 방향으로 난 길이 있는 가까운 갈림길까지 간다 (없으면 선다)
-        const toA = turnScore(world, world.edgeA[e], sx, sy)
-        const toB = turnScore(world, world.edgeB[e], sx, sy)
-        if (toA < 0 && toB < 0) return
-        if (toA < 0) forward = 1
-        else if (toB < 0) forward = -1
-        else forward = len - o < o ? 1 : -1
-      }
-    }
-    const room = forward > 0 ? world.edgeLen[e] - o : o
-    const go = left < room ? left : room
-    p.pos = { e, o: forward > 0 ? o + go : o - go }
-    left -= go
-    if (room <= EPS) break
+  let nx = p.x + (st.x / l) * dist
+  let ny = p.y + (st.y / l) * dist
+  const r = world.map.radiusM
+  const d2 = nx * nx + ny * ny
+  if (d2 > r * r) {
+    const k = r / Math.sqrt(d2)
+    nx *= k
+    ny *= k
   }
-}
-
-/** 노드에서 (sx, sy) 방향으로 난 길이 있으면 그 맞는 정도(코사인), 없으면 -1 */
-function turnScore(world: World, node: number, sx: number, sy: number): number {
-  let best = -1
-  for (const e of world.adj[node]) {
-    const d = leaveDir(world, e, node)
-    const dot = d.dx * sx + d.dy * sy
-    if (dot > STEER_TURN && dot > best) best = dot
-  }
-  return best
+  const near = nearestPos(world, nx, ny, ANCHOR_M, (e) => world.mainEdge[e] === 1)
+  // 길에서 너무 멀어지는 쪽으로는 가지 않는다
+  if (!near) return
+  p.x = nx
+  p.y = ny
+  p.pos = near.pos
 }
 
 function movePlayers(game: Game) {
   const { state, world } = game
   state.players.forEach((p, i) => {
     if (!p.alive) return
-    if (p.steer) steerMove(world, p, SIM.player.speed * DT)
+    if (p.steer) freeMove(world, p, SIM.player.speed * DT)
     else if (p.goal) {
       const r = stepOnField(world, walkField(game, p.goal), game.cache.cuts, p.pos, SIM.player.speed * DT)
       if (r.goal) p.goal = null
+      posXY(world, p.pos.e, p.pos.o, scratch)
+      p.x = scratch.x
+      p.y = scratch.y
     }
     if (p.capturing < 0) return
     const s = p.capturing
@@ -641,8 +597,7 @@ function moveMonsters(game: Game) {
   const unitRef: Array<{ kind: 'player' | 'troop'; i: number }> = []
   state.players.forEach((p, i) => {
     if (!p.alive) return
-    posXY(world, p.pos.e, p.pos.o, scratch)
-    unitXY.push(scratch.x, scratch.y)
+    unitXY.push(p.x, p.y)
     unitRef.push({ kind: 'player', i })
   })
   state.troops.forEach((t, i) => {
@@ -696,8 +651,11 @@ function moveMonsters(game: Game) {
     } else if (r.goal && field !== cache.players) {
       damageStructure(game, r.goal.id, damage)
       m.cooldown = cooldown
+    } else if (r.goal && state.players[r.goal.id]?.alive) {
+      // 캐릭터 가까운 길에 닿았다: 캐릭터가 길 밖에 있어도 때린다 (길 밖에 숨어 버티지 못하게)
+      damageUnit(game, { kind: 'player', i: r.goal.id }, damage)
+      m.cooldown = cooldown
     }
-    // 캐릭터 목표에 닿았으면 다음 틱 근접 공격으로 때린다
   }
 }
 

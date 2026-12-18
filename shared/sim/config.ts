@@ -42,7 +42,8 @@ export const SIM = {
 
   tower: { cost: 120, damage: 20, cooldown: 1, range: 35, hp: 600 },
   barracks: { cost: 100, hp: 600 },
-  troop: { cost: 30, hp: 60, damage: 10, cooldown: 1, range: 25, buildSeconds: 5, speed: 10 },
+  /** [제안] 사거리는 보스(30)보다 길게 35 (보스가 바깥에서 병력만 골라 쏘지 못하게) */
+  troop: { cost: 30, hp: 60, damage: 10, cooldown: 1, range: 35, buildSeconds: 5, speed: 10 },
   /** 본진을 고르면 무료로 받는 병력 */
   freeTroops: 1,
 
@@ -50,7 +51,7 @@ export const SIM = {
     hp: 20,
     damage: 3,
     cooldown: 1,
-    /** 기획서는 3. 외곽 1km에서 본진까지 2분 안팎이 되게 8 [제안] */
+    /** 기획서는 3. 외곽(처음 1km, 지금 500m)에서 본진까지 1~2분이 되게 8 [제안] */
     speed: 8,
     /** 근접 공격 거리 (m) */
     reach: 2,
@@ -65,8 +66,9 @@ export const SIM = {
     spawnSeconds: 20,
     /** 동시에 살아 있는 몬스터 상한. 넘는 몫은 앞 무리가 줄면 나온다 */
     aliveCap: 500,
-    /** 스폰 구역 수: 웨이브 1~4 → 1곳, 5~9 → 2곳, 10~14 → 3곳, 15~ → 4곳 */
-    zonesFrom: [1, 5, 10, 15],
+    /** [제안] 몬스터가 나오는 곳: 1웨이브에 zonesFirst곳, 웨이브마다 zonesPerWave곳씩 늘어난다 */
+    zonesFirst: 2,
+    zonesPerWave: 1,
   },
   bosses: {
     10: { hp: 3000, damage: 40, cooldown: 2, range: 30, speed: 5 },
