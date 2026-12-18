@@ -18,6 +18,11 @@ export interface DefenseMap {
    * 3D로 그리는 건물 윤곽은 지도 타일에 있다
    */
   buildings: number[]
+  /**
+   * buildings와 같은 차례의 건물 윤곽 [x0, y0, x1, y1, ...] (0.1m 단위). 캐릭터는 건물을 뚫고 가지 못한다.
+   * 예전 서버·시뮬레이터 지도에는 없다
+   */
+  footprints?: number[][]
   /** 데이터가 빠진 이유 등 개발용 알림 (예: 카카오 키 없음) */
   notes: string[]
 }

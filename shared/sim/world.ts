@@ -29,6 +29,17 @@ export interface WorldBuilding {
   y: number
   height: number
   access: Pos
+  /** 건물 윤곽 (없으면 null: 가운데 점만 안다) */
+  ring: number[] | null
+}
+
+/** 캐릭터가 지나가지 못하는 건물 윤곽 */
+export interface Wall {
+  ring: number[]
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
 }
 
 export interface World {
@@ -54,6 +65,9 @@ export interface World {
   grid: Map<number, number[]>
   /** 맵 중심과 길로 이어진 길이면 1 (캐릭터가 갈 수 있는 길) */
   mainEdge: Uint8Array
+  /** 건물 벽 (가게 건물 포함)과 격자 */
+  walls: Wall[]
+  wallGrid: Map<number, number[]>
 }
 
 /** 길에서 이보다 먼 건물은 타워·병영으로 쓰지 않는다 */
@@ -151,6 +165,8 @@ export function buildWorld(map: DefenseMap): World {
     buildings: [],
     grid,
     mainEdge: mainEdges(nodeCount, edgeA, edgeB, adj, center),
+    walls: [],
+    wallGrid: new Map(),
   }
   const onMain = (e: number) => world.mainEdge[e] === 1
   // 몬스터가 나오는 외곽: 맵 중심과 길로 이어진 곳만 (따로 떨어진 길에서 나오면 갈 곳이 없어 웨이브가 끝나지 않는다)
@@ -160,9 +176,82 @@ export function buildWorld(map: DefenseMap): World {
     const x = map.buildings[i]
     const y = map.buildings[i + 1]
     const near = nearestPos(world, x, y, ACCESS_MAX_M, onMain)
-    if (near) world.buildings.push({ x, y, height: map.buildings[i + 2], access: near.pos })
+    const ring = map.footprints?.[i / 3] ?? null
+    if (ring && ring.length >= 6) addWall(world, ring)
+    if (near) world.buildings.push({ x, y, height: map.buildings[i + 2], access: near.pos, ring: ring && ring.length >= 6 ? ring : null })
   }
+  for (const s of map.stores) if (s.building && s.building.ring.length >= 6) addWall(world, s.building.ring)
   return world
+}
+
+function addWall(world: World, ring: number[]) {
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (let k = 0; k < ring.length; k += 2) {
+    if (ring[k] < minX) minX = ring[k]
+    if (ring[k] > maxX) maxX = ring[k]
+    if (ring[k + 1] < minY) minY = ring[k + 1]
+    if (ring[k + 1] > maxY) maxY = ring[k + 1]
+  }
+  const id = world.walls.length
+  world.walls.push({ ring, minX, minY, maxX, maxY })
+  for (let cx = Math.floor(minX / GRID_M); cx <= Math.floor(maxX / GRID_M); cx++)
+    for (let cy = Math.floor(minY / GRID_M); cy <= Math.floor(maxY / GRID_M); cy++) {
+      const key = gridKey(cx, cy)
+      let list = world.wallGrid.get(key)
+      if (!list) world.wallGrid.set(key, (list = []))
+      list.push(id)
+    }
+}
+
+/** 점이 윤곽 안인가 (짝홀 규칙) */
+export function insideRing(ring: number[], x: number, y: number): boolean {
+  let inside = false
+  for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+    const xi = ring[i]
+    const yi = ring[i + 1]
+    const xj = ring[j]
+    const yj = ring[j + 1]
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside
+  }
+  return inside
+}
+
+/** 점에서 윤곽 선까지 거리 (안이면 0) */
+export function distToRing(ring: number[], x: number, y: number): number {
+  if (insideRing(ring, x, y)) return 0
+  let best = Infinity
+  for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+    const d = distToSeg(x, y, ring[j], ring[j + 1], ring[i], ring[i + 1])
+    if (d < best) best = d
+  }
+  return best
+}
+
+export function distToSeg(x: number, y: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax
+  const dy = by - ay
+  const l2 = dx * dx + dy * dy
+  let t = l2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / l2 : 0
+  if (t < 0) t = 0
+  else if (t > 1) t = 1
+  const px = ax + dx * t - x
+  const py = ay + dy * t - y
+  return Math.sqrt(px * px + py * py)
+}
+
+/** (x, y)가 건물 벽 안인가 */
+export function inWall(world: World, x: number, y: number): boolean {
+  const list = world.wallGrid.get(gridKey(Math.floor(x / GRID_M), Math.floor(y / GRID_M)))
+  if (!list) return false
+  for (const id of list) {
+    const w = world.walls[id]
+    if (x < w.minX || x > w.maxX || y < w.minY || y > w.maxY) continue
+    if (insideRing(w.ring, x, y)) return true
+  }
+  return false
 }
 
 /** 맵 중심 노드에서 길로 이어진 길들 (따로 떨어진 단지 안 길 등은 0) */

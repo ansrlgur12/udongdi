@@ -21,7 +21,7 @@ import {
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { StoreKind, Vec2 } from '@udongdi/shared/types'
-import { barricadeEnds, posXY, type World } from '@udongdi/shared/sim'
+import { barricadeEnds, monsterPoint, posXY, type World } from '@udongdi/shared/sim'
 import { useGame } from '../store/game'
 import { prevXY, storeRing, usePlay, type MenuMark } from '../store/play'
 import { buildRibbon } from './RoadMesh'
@@ -328,6 +328,7 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
   )
 
   const cur = useMemo(() => ({ x: 0, y: 0 }), [])
+  const mpt = useMemo(() => ({ x: 0, y: 0 }), [])
   useFrame((_, delta) => {
     const alpha = usePlay.getState().frame(delta)
     const game = usePlay.getState().game
@@ -379,7 +380,8 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
     if (far) {
       const arr = (meshes.dots.geometry.attributes.position as BufferAttribute).array as Float32Array
       for (let i = 0; i < n; i++) {
-        const p = place(mons[i], mons[i].pos)
+        monsterPoint(world, mons[i], mpt)
+        const p = place(mons[i], null, mpt.x, mpt.y)
         arr[i * 3] = p.x
         arr[i * 3 + 1] = heightAt(p.x, p.y) + 2
         arr[i * 3 + 2] = -p.y
@@ -389,7 +391,8 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
       meshes.monsters.count = 0
     } else {
       for (let i = 0; i < n; i++) {
-        const p = place(mons[i], mons[i].pos)
+        monsterPoint(world, mons[i], mpt)
+        const p = place(mons[i], null, mpt.x, mpt.y)
         write(meshes.monsters, i, p.x, p.y, p.dx, p.dy, 1.6)
       }
       meshes.monsters.count = n

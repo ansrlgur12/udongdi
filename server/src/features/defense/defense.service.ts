@@ -190,13 +190,14 @@ export async function defenseMap(center: LatLng, opts: { kakao?: boolean } = {})
   if (base.sbiz) stores.push(...base.sbiz)
   else notes.push('상가정보 가게 파일이 없어요 (npm run sbiz:shops -w server)')
 
-  return { origin: center, radiusM: radius, ...base.graph, stores, buildings: plainBuildings(base.buildings, stores, radius), notes }
+  return { origin: center, radiusM: radius, ...base.graph, stores, ...plainBuildings(base.buildings, stores, radius), notes }
 }
 
-/** 가게가 붙지 않은 반경 안 건물 [가운데 x, 가운데 y, 높이] */
-function plainBuildings(buildings: Building[], stores: DefenseStore[], radius: number): number[] {
+/** 가게가 붙지 않은 반경 안 건물 [가운데 x, 가운데 y, 높이]와 같은 차례의 윤곽 */
+function plainBuildings(buildings: Building[], stores: DefenseStore[], radius: number): { buildings: number[]; footprints: number[][] } {
   const used = new Set(stores.map((s) => s.building?.ring).filter((r) => r))
   const out: number[] = []
+  const footprints: number[][] = []
   for (const b of buildings) {
     if (used.has(b.ring)) continue
     let x = 0
@@ -210,6 +211,7 @@ function plainBuildings(buildings: Building[], stores: DefenseStore[], radius: n
     y /= n
     if (x * x + y * y > radius * radius) continue
     out.push(Math.round(x * 10) / 10, Math.round(y * 10) / 10, b.height)
+    footprints.push(b.ring)
   }
-  return out
+  return { buildings: out, footprints }
 }

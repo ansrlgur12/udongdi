@@ -6,7 +6,9 @@ import {
   buildWorld,
   createGame,
   DT,
+  inBuildRange,
   inCaptureRange,
+  monsterPoint,
   nearestPos,
   posXY,
   SIM,
@@ -282,13 +284,15 @@ function buildingMenu(game: Game, b: number, ring: number[] | null): Menu {
   const mark: MenuMark = { type: 'building', building: b, ring: ring ?? buildingRing(w.x, w.y) }
   if (st.kind === 1) return { title: '타워', sub: `체력 ${Math.ceil(st.hp)}/${SIM.tower.hp} · 사거리 ${SIM.tower.range}m`, mark, options: [] }
   if (st.kind === 2) return barracksMenu(b, st.hp, mark)
+  // 건물 가까이 가야 지을 수 있다
+  const far = inBuildRange(world, state.players[0], b) ? undefined : `건물 ${SIM.player.buildRange}m 안으로 가야 지을 수 있어요`
   return {
     title: '건물',
-    sub: '타워나 병영으로 바꿀 수 있어요',
+    sub: far ? '가까이 가면 타워나 병영으로 바꿀 수 있어요' : '타워나 병영으로 바꿀 수 있어요',
     mark,
     options: [
-      { label: '타워', cost: SIM.tower.cost, detail: `사거리 ${SIM.tower.range}m · ${SIM.tower.cooldown}초마다 ${SIM.tower.damage}`, cmd: { kind: 'tower', building: b } },
-      { label: '병영', cost: SIM.barracks.cost, detail: `병력(${SIM.troop.cost})을 뽑아요`, cmd: { kind: 'barracks', building: b } },
+      { label: '타워', cost: SIM.tower.cost, detail: far ?? `사거리 ${SIM.tower.range}m · ${SIM.tower.cooldown}초마다 ${SIM.tower.damage}`, cmd: { kind: 'tower', building: b }, disabled: far },
+      { label: '병영', cost: SIM.barracks.cost, detail: far ?? `병력(${SIM.troop.cost})을 뽑아요`, cmd: { kind: 'barracks', building: b }, disabled: far },
     ],
   }
 }
@@ -460,7 +464,10 @@ export const usePlay = create<PlayStore>((set, get) => {
         let steps = 0
         while (acc >= DT && steps < MAX_STEPS_PER_FRAME) {
           // 보간용으로 틱 직전 위치를 적어 둔다
-          for (const m of state.monsters) prevXY.set(m, at(world, m.pos))
+          for (const m of state.monsters) {
+            monsterPoint(world, m, xy)
+            prevXY.set(m, { x: xy.x, y: xy.y })
+          }
           for (const t of state.troops) prevXY.set(t, at(world, t.pos))
           for (const p of state.players) prevXY.set(p, { x: p.x, y: p.y })
           const cmds = pending.map((c) => ({ ...c, tick: state.tick }))
@@ -481,7 +488,14 @@ export const usePlay = create<PlayStore>((set, get) => {
       if (snapAcc >= SNAP_EVERY_S) {
         snapAcc = 0
         // 열린 가게 메뉴는 캐릭터가 움직이면 점령 가능 여부가 바뀌니 다시 만든다
-        const next = menu?.mark.type === 'store' ? storeMenu(game, menu.mark.store) : menu
+        // 빈 건물 메뉴도 캐릭터가 다가가면 지을 수 있게 바뀐다
+        const mk = menu?.mark
+        const next =
+          mk?.type === 'store'
+            ? storeMenu(game, mk.store)
+            : mk?.type === 'building' && game.state.buildings[mk.building].kind === 0
+              ? buildingMenu(game, mk.building, mk.ring)
+              : menu
         set({ snap: snapshot(game, menu?.barracks ?? -1), ...(next !== menu ? { menu: next } : {}) })
       }
       return running ? Math.min(1, acc / DT) : 1

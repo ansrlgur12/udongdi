@@ -1,9 +1,9 @@
 import type { StoreKind } from '../types'
 import { SIM } from './config'
-import { createGame, step, type Command, type Game, type Mode } from './engine'
+import { createGame, inBuildRange, step, type Command, type Game, type Mode } from './engine'
 import { buildField, fieldCost, type Field } from './field'
 import { hashState } from './hash'
-import type { Pos, World } from './world'
+import { distToRing, posXY, type Pos, type World } from './world'
 
 /**
  * Node 시뮬레이터용 정해진 전략 (밸런스 맞추기). 판 계산과 똑같이 명령만 낸다.
@@ -143,9 +143,14 @@ export function makeStrategy(name: StrategyName, kind: StoreKind): Strategy {
         return out
       }
       const base = world.stores[p.base].access
-      // 점령은 가게 50m 안 어디서나 되니, 끝나면 본진 앞(바리게이트 안쪽)으로 돌아간다
-      if (!p.goal && (p.pos.e !== base.e || Math.abs(p.pos.o - base.o) > 1)) out.push({ tick, player: 0, kind: 'move', e: base.e, o: base.o })
-      if (name === 'idle') return out
+      /** 가서 지을 건물이 있으면 그리로, 없으면 본진 앞(바리게이트 안쪽)으로 */
+      const goTo = (to: Pos) => {
+        if (!p.goal && (p.pos.e !== to.e || Math.abs(p.pos.o - to.o) > 1)) out.push({ tick, player: 0, kind: 'move', e: to.e, o: to.o })
+      }
+      if (name === 'idle') {
+        goTo(base)
+        return out
+      }
       let money = p.money
       if (!plan) {
         const cut = minCutNearBase(world, base)
@@ -156,10 +161,54 @@ export function makeStrategy(name: StrategyName, kind: StoreKind): Strategy {
         plan = cut.map((e) => nearSinkSide(world, e, (v) => d(v) <= d(world.edgeA[e] === v ? world.edgeB[e] : world.edgeA[e])))
         towerFor = plan.map(() => -1)
       }
-      // 1) 바리게이트 (부서졌으면 다시). 보스가 있으면 다시 짓지 않는다:
+      for (const i of built)
+        if (state.buildings[i].kind === 0) {
+          built.delete(i)
+          burned.add(i)
+        }
+      const inside = insideWall(game)
+      // 길에서 걸어가 지을 수 있는 건물만 (캐릭터가 건물 가까이 가야 지을 수 있다)
+      const usable = (i: number) => !burned.has(i) && reachable(world, i)
+      /** 지을 것 하나: 가까우면 짓고, 멀면 그 건물 앞 길로 걸어간다 (한 번에 하나씩) */
+      let walking = false
+      const build = (kind: 'tower' | 'barracks', b: number): boolean => {
+        if (walking) return false
+        if (!inBuildRange(world, p, b)) {
+          // 바리게이트 너머라 걸어갈 수 없는 건물은 버린다
+          const to = world.buildings[b].access
+          const f = buildField(world, [{ ...to, id: 0 }], game.cache.cuts, 1, 0)
+          if (fieldCost(world, f, game.cache.cuts, p.pos) === Infinity) {
+            burned.add(b)
+            return false
+          }
+          walking = true
+          goTo(world.buildings[b].access)
+          return false
+        }
+        out.push({ tick, player: 0, kind, building: b })
+        built.add(b)
+        return true
+      }
+      /** 안쪽 건물을 먼저, 없으면 (부서진 적 없는) 바깥 건물 */
+      const pick = (at: Pos, maxDist: number) => {
+        const b = nearestPlainBuilding(game, at, maxDist, (i) => usable(i) && inside(i))
+        return b >= 0 ? b : nearestPlainBuilding(game, at, maxDist, usable)
+      }
+      // 1) 바리게이트 자리마다 가까운 (안쪽) 건물 하나를 타워로
+      plan.forEach((at, i) => {
+        if (towerFor[i] >= 0 && state.buildings[towerFor[i]].kind === 1) return
+        if (money < SIM.tower.cost) return
+        const b = towerFor[i] >= 0 && state.buildings[towerFor[i]].kind === 0 && usable(towerFor[i]) ? towerFor[i] : pick(at, 40)
+        if (b < 0) return
+        towerFor[i] = b
+        if (build('tower', b)) money -= SIM.tower.cost
+      })
+      // 2) 바리게이트 (부서졌으면 다시). 캐릭터도 넘지 못하니 타워를 먼저 짓고, 캐릭터가 본진 앞에 있을 때만 막는다. 보스가 있으면 다시 짓지 않는다:
       //    보스는 병력보다 멀리 쏴서 바깥에서 바리게이트만 부수니, 안으로 들여 병력으로 잡는다
       const bossOut = state.monsters.some((m) => m.boss > 0)
+      const home = !walking && !p.goal && p.pos.e === base.e
       plan.forEach((at) => {
+        if (!home) return
         if (bossOut && state.barricades.some((b) => b.at.e === at.e && Math.abs(b.at.o - at.o) < 1)) return
         const alive = state.barricades.some((b) => b.alive && b.at.e === at.e && Math.abs(b.at.o - at.o) < 1)
         if (!alive && money >= SIM.barricade.cost) {
@@ -167,42 +216,21 @@ export function makeStrategy(name: StrategyName, kind: StoreKind): Strategy {
           money -= SIM.barricade.cost
         }
       })
-      for (const i of built)
-        if (state.buildings[i].kind === 0) {
-          built.delete(i)
-          burned.add(i)
-        }
-      const inside = insideWall(game)
-      const usable = (i: number) => !burned.has(i)
-      /** 안쪽 건물을 먼저, 없으면 (부서진 적 없는) 바깥 건물 */
-      const pick = (at: Pos, maxDist: number) => {
-        const b = nearestPlainBuilding(game, at, maxDist, (i) => usable(i) && inside(i))
-        return b >= 0 ? b : nearestPlainBuilding(game, at, maxDist, usable)
-      }
-      // 2) 바리게이트마다 가까운 (안쪽) 건물 하나를 타워로
-      plan.forEach((at, i) => {
-        if (towerFor[i] >= 0 && state.buildings[towerFor[i]].kind === 1) return
-        if (money < SIM.tower.cost) return
-        const b = pick(at, 40)
-        if (b >= 0) {
-          built.add(b)
-          out.push({ tick, player: 0, kind: 'tower', building: b })
-          towerFor[i] = b
-          money -= SIM.tower.cost
-        }
-      })
       // 3) 병영 하나와 병력
       if (barracks < 0 || state.buildings[barracks].kind !== 2) {
         if (money >= SIM.barracks.cost) {
-          const b = pick(base, 200)
+          const b = barracks >= 0 && state.buildings[barracks].kind === 0 && usable(barracks) ? barracks : pick(base, 200)
           if (b >= 0) {
-            built.add(b)
-            out.push({ tick, player: 0, kind: 'barracks', building: b })
             barracks = b
-            money -= SIM.barracks.cost
+            if (build('barracks', b)) money -= SIM.barracks.cost
           }
         }
       } else {
+        // 몬스터가 붙은 바리게이트 안쪽으로 병력을 보낸다 (바리게이트 너머로 쏜다)
+        const hot = plan.findIndex((at) => state.monsters.some((m) => m.slot >= 0 && m.pos.e === at.e && Math.abs(m.pos.o - at.o) < 20))
+        const want = hot >= 0 ? plan[hot] : null
+        const now = state.buildings[barracks].rally
+        if (want && (!now || now.e !== want.e || Math.abs(now.o - want.o) > 1)) out.push({ tick, player: 0, kind: 'rally', building: barracks, e: want.e, o: want.o })
         const troops = state.troops.length + state.buildings[barracks].queue
         if (troops < 6 + state.wave && money >= SIM.troop.cost) {
           out.push({ tick, player: 0, kind: 'troop', building: barracks })
@@ -214,15 +242,25 @@ export function makeStrategy(name: StrategyName, kind: StoreKind): Strategy {
         for (const at of plan) {
           const b = pick(at, 60)
           if (b >= 0) {
-            built.add(b)
-            out.push({ tick, player: 0, kind: 'tower', building: b })
+            build('tower', b)
             break
           }
         }
       }
+      if (!walking) goTo(base)
       return out
     },
   }
+}
+
+/** 건물 앞 길 점에서 지을 수 있는 거리인가 */
+function reachable(world: World, i: number): boolean {
+  const w = world.buildings[i]
+  const at = { x: 0, y: 0 }
+  posXY(world, w.access.e, w.access.o, at)
+  const r = SIM.player.buildRange
+  if (w.ring) return distToRing(w.ring, at.x, at.y) <= r - 1
+  return (w.x - at.x) * (w.x - at.x) + (w.y - at.y) * (w.y - at.y) <= (r + 9) * (r + 9)
 }
 
 /**

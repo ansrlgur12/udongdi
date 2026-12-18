@@ -1,11 +1,13 @@
 export { SIM, type SimConfig } from './config'
-export { buildWorld, nearestPos, posXY, type Pos, type World, type WorldBuilding, type WorldStore } from './world'
+export { buildWorld, distToRing, insideRing, nearestPos, posXY, type Pos, type World, type WorldBuilding, type WorldStore } from './world'
 export { buildField, fieldCost, stepOnField, type Field, type Goal } from './field'
 export {
   applyCommand,
   barricadeEnds,
   createGame,
+  inBuildRange,
   inCaptureRange,
+  monsterPoint,
   loadGame,
   step,
   DT,
