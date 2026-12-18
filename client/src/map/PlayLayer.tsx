@@ -21,9 +21,9 @@ import {
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { StoreKind, Vec2 } from '@udongdi/shared/types'
-import { barricadeEnds, monsterPoint, posXY, type World } from '@udongdi/shared/sim'
+import type { World } from '@udongdi/shared/sim'
 import { useGame } from '../store/game'
-import { prevXY, storeRing, usePlay, type MenuMark } from '../store/play'
+import { placingEnds, prevXY, storeRing, usePlay, type MenuMark } from '../store/play'
 import { buildRibbon } from './RoadMesh'
 import { heightAt } from './terrain'
 import { followTarget, type CameraRig } from './cameraRig'
@@ -107,6 +107,13 @@ const BARRACKS_GEO = (() => {
 })()
 const TOWER_MAT = new MeshLambertMaterial({ color: PLAY_COLORS.tower })
 const BARRACKS_MAT = new MeshLambertMaterial({ color: PLAY_COLORS.barracks })
+/** 무너진 타워·병영 자리 (다시 못 짓는다) */
+const RUIN_GEO = (() => {
+  const g = new BoxGeometry(9, 1.5, 9)
+  g.translate(0, 0.75, 0)
+  return g
+})()
+const RUIN_MAT = new MeshLambertMaterial({ color: '#44403c' })
 /** 병력이 모이는 곳 깃대 */
 const RALLY_GEO = (() => {
   const pole = new CylinderGeometry(0.5, 0.5, 9, 6)
@@ -228,8 +235,7 @@ const Structures = memo(function Structures({ world, width }: { world: World; wi
     const segs: Array<[Vec2, Vec2]> = []
     for (const b of game.state.barricades) {
       if (!b.alive) continue
-      const [x1, y1, x2, y2] = barricadeEnds(world, b.at.e, b.at.o)
-      segs.push([{ x: x1, y: y1 }, { x: x2, y: y2 }])
+      segs.push([{ x: b.x1, y: b.y1 }, { x: b.x2, y: b.y2 }])
     }
     return segs.length > 0 ? buildRibbon(segs, Math.max(4, width * 1.6), LIFT + 0.5) : null
   }, [world, width, version])
@@ -239,16 +245,12 @@ const Structures = memo(function Structures({ world, width }: { world: World; wi
   const built = useMemo(() => {
     const game = usePlay.getState().game
     if (!game) return []
-    const out: Array<{ i: number; kind: 1 | 2; x: number; y: number; h: number; rally: { x: number; y: number; h: number } | null }> = []
+    const out: Array<{ i: number; kind: 1 | 2 | 3; x: number; y: number; h: number; rally: { x: number; y: number; h: number } | null }> = []
     game.state.buildings.forEach((b, i) => {
       if (b.kind === 0) return
       const w = world.buildings[i]
       let rally = null
-      if (b.kind === 2 && b.owner === 0 && b.rally) {
-        const at = { x: 0, y: 0 }
-        posXY(world, b.rally.e, b.rally.o, at)
-        rally = { ...at, h: heightAt(at.x, at.y) }
-      }
+      if (b.kind === 2 && b.owner === 0 && b.rally) rally = { x: b.rally.x, y: b.rally.y, h: heightAt(b.rally.x, b.rally.y) }
       out.push({ i, kind: b.kind, x: w.x, y: w.y, h: heightAt(w.x, w.y) + w.height, rally })
     })
     return out
@@ -259,7 +261,12 @@ const Structures = memo(function Structures({ world, width }: { world: World; wi
       <mesh geometry={ring} material={MATS.ring} renderOrder={9} frustumCulled={false} />
       {bars && <mesh geometry={bars} material={MATS.barricade} renderOrder={12} frustumCulled={false} />}
       {built.map((t) => (
-        <mesh key={t.i} geometry={t.kind === 1 ? TOWER_GEO : BARRACKS_GEO} material={t.kind === 1 ? TOWER_MAT : BARRACKS_MAT} position={[t.x, t.h, -t.y]} />
+        <mesh
+          key={t.i}
+          geometry={t.kind === 1 ? TOWER_GEO : t.kind === 2 ? BARRACKS_GEO : RUIN_GEO}
+          material={t.kind === 1 ? TOWER_MAT : t.kind === 2 ? BARRACKS_MAT : RUIN_MAT}
+          position={[t.x, t.h, -t.y]}
+        />
       ))}
       {built.map((t) => t.rally && <mesh key={`r${t.i}`} geometry={RALLY_GEO} material={BARRACKS_MAT} position={[t.rally.x, t.rally.h, -t.rally.y]} />)}
     </>
@@ -268,7 +275,10 @@ const Structures = memo(function Structures({ world, width }: { world: World; wi
 
 /** 메뉴를 연 자리: 주황 윤곽(철거는 빨강) */
 const Preview = memo(function Preview({ world, width }: { world: World; width: number }) {
-  const mark = usePlay((s) => s.menu?.mark ?? null)
+  const menuMark = usePlay((s) => s.menu?.mark ?? null)
+  const placing = usePlay((s) => s.placing)
+  // 바리게이트를 놓는 중이면 그 선을 보여 준다
+  const mark: MenuMark | null = menuMark ?? (placing ? { type: 'barricade', ends: placingEnds(placing), remove: false } : null)
   // 가게 메뉴는 0.2초마다 새로 만들어지니, 같은 자리면 다시 그리지 않는다
   const key = mark ? JSON.stringify(mark) : ''
   const shape = useMemo(() => {
@@ -328,7 +338,6 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
   )
 
   const cur = useMemo(() => ({ x: 0, y: 0 }), [])
-  const mpt = useMemo(() => ({ x: 0, y: 0 }), [])
   useFrame((_, delta) => {
     const alpha = usePlay.getState().frame(delta)
     const game = usePlay.getState().game
@@ -337,12 +346,9 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
     const far = rig.distance > DOT_DISTANCE_M
 
     /** 틱 사이 보간한 위치 */
-    const place = (obj: object, pos: { e: number; o: number } | null, fx = 0, fy = 0) => {
-      if (pos) posXY(world, pos.e, pos.o, cur)
-      else {
-        cur.x = fx
-        cur.y = fy
-      }
+    const place = (obj: object, _unused: null, fx: number, fy: number) => {
+      cur.x = fx
+      cur.y = fy
       const prev = prevXY.get(obj)
       const x = prev ? prev.x + (cur.x - prev.x) * alpha : cur.x
       const y = prev ? prev.y + (cur.y - prev.y) * alpha : cur.y
@@ -380,8 +386,7 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
     if (far) {
       const arr = (meshes.dots.geometry.attributes.position as BufferAttribute).array as Float32Array
       for (let i = 0; i < n; i++) {
-        monsterPoint(world, mons[i], mpt)
-        const p = place(mons[i], null, mpt.x, mpt.y)
+        const p = place(mons[i], null, mons[i].x, mons[i].y)
         arr[i * 3] = p.x
         arr[i * 3 + 1] = heightAt(p.x, p.y) + 2
         arr[i * 3 + 2] = -p.y
@@ -391,8 +396,7 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
       meshes.monsters.count = 0
     } else {
       for (let i = 0; i < n; i++) {
-        monsterPoint(world, mons[i], mpt)
-        const p = place(mons[i], null, mpt.x, mpt.y)
+        const p = place(mons[i], null, mons[i].x, mons[i].y)
         write(meshes.monsters, i, p.x, p.y, p.dx, p.dy, 1.6)
       }
       meshes.monsters.count = n
@@ -403,7 +407,7 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
     const troops = state.troops
     const tn = Math.min(troops.length, TROOP_CAP)
     for (let i = 0; i < tn; i++) {
-      const p = place(troops[i], troops[i].pos)
+      const p = place(troops[i], null, troops[i].x, troops[i].y)
       write(meshes.troops, i, p.x, p.y, p.dx, p.dy, far ? 5 : 1.4)
     }
     meshes.troops.count = tn

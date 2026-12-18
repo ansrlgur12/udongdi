@@ -1,5 +1,7 @@
 import type { DefenseMap, StoreKind } from '../types'
 import { isMajorRoad } from '../defense'
+import { SIM } from './config'
+import { buildNav, type Nav } from './nav'
 
 /**
  * 판이 도는 동네 (바뀌지 않는 것). 서버가 준 DefenseMap에서 한 번 만든다.
@@ -68,6 +70,8 @@ export interface World {
   /** 건물 벽 (가게 건물 포함)과 격자 */
   walls: Wall[]
   wallGrid: Map<number, number[]>
+  /** 걸어 다니는 칸 지도 (몬스터·병력·캐릭터 자동 이동) */
+  nav: Nav
 }
 
 /** 길에서 이보다 먼 건물은 타워·병영으로 쓰지 않는다 */
@@ -167,6 +171,7 @@ export function buildWorld(map: DefenseMap): World {
     mainEdge: mainEdges(nodeCount, edgeA, edgeB, adj, center),
     walls: [],
     wallGrid: new Map(),
+    nav: null as unknown as Nav,
   }
   const onMain = (e: number) => world.mainEdge[e] === 1
   // 몬스터가 나오는 외곽: 맵 중심과 길로 이어진 곳만 (따로 떨어진 길에서 나오면 갈 곳이 없어 웨이브가 끝나지 않는다)
@@ -176,12 +181,22 @@ export function buildWorld(map: DefenseMap): World {
     const x = map.buildings[i]
     const y = map.buildings[i + 1]
     const near = nearestPos(world, x, y, ACCESS_MAX_M, onMain)
-    const ring = map.footprints?.[i / 3] ?? null
+    // 윤곽이 없는 예전 지도(시뮬레이터 파일)는 가운데 점에 네모 건물을 둔다 (길은 덮지 않게)
+    const ring = map.footprints ? map.footprints[i / 3] ?? null : squareOffRoad(world, x, y)
     if (ring && ring.length >= 6) addWall(world, ring)
     if (near) world.buildings.push({ x, y, height: map.buildings[i + 2], access: near.pos, ring: ring && ring.length >= 6 ? ring : null })
   }
   for (const s of map.stores) if (s.building && s.building.ring.length >= 6) addWall(world, s.building.ring)
+  world.nav = buildNav(map.radiusM, SIM.nav.cell, SIM.nav.clearance, world.walls, world.edgePts)
   return world
+}
+
+/** 가운데 점 둘레 네모 (한 변 최대 14m, 길에서 3m 떨어지게). 너무 작으면 null */
+function squareOffRoad(world: World, x: number, y: number): number[] | null {
+  const near = nearestPos(world, x, y, 12)
+  const half = near ? Math.min(7, (near.dist - 3) / 1.5) : 7
+  if (half < 2) return null
+  return [x - half, y - half, x + half, y - half, x + half, y + half, x - half, y + half]
 }
 
 function addWall(world: World, ring: number[]) {

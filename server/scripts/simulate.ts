@@ -6,10 +6,12 @@
  *   npm run sim -w server -- --lat 37.5794 --lng 126.8895 --seeds 5   # 시드 5개씩
  *   npm run sim -w server -- --lat ... --lng ... --save sangam.json   # 동네 파일로 저장
  *   npm run sim -w server -- --map sangam.json                        # 저장한 동네 파일로 (타일 없이)
+ *   npm run sim -w server -- --map sangam.json --radius 400           # 반경을 바꿔서 (기본: 게임 반경)
  */
 import { readFile, writeFile } from 'node:fs/promises'
 import type { DefenseMap } from '@udongdi/shared/types'
 import { buildWorld, makeStrategy, simulate, type StrategyName } from '@udongdi/shared/sim'
+import { DEFENSE_RADIUS_M } from '@udongdi/shared/config'
 import { defenseMap } from '../src/features/defense/defense.service'
 
 const args = process.argv.slice(2)
@@ -37,6 +39,9 @@ if (file) {
   }
 }
 
+// 저장한 동네가 게임 반경보다 크면 잘라서 쓴다 (--radius로 바꿀 수 있다)
+const radius = Number(arg('radius') ?? DEFENSE_RADIUS_M)
+if (map.radiusM > radius) map = cropMap(map, radius)
 const world = buildWorld(map)
 const count = (k: string) => world.stores.filter((s) => s.kind === k).length
 console.log(
@@ -76,3 +81,27 @@ for (const [name, kind] of plans) {
   }
 }
 process.exit(0)
+
+/** 반경 r로 자른 동네 (양 끝이 원 안인 길만, 진입로는 잘린 길의 안쪽 끝) */
+function cropMap(full: DefenseMap, r: number): DefenseMap {
+  const inside = (v: number) => full.nodes[v * 2] ** 2 + full.nodes[v * 2 + 1] ** 2 <= r * r
+  const within = (x: number, y: number) => x * x + y * y <= r * r
+  const entries = new Set<number>()
+  for (const e of full.edges) if (inside(e.a) !== inside(e.b)) entries.add(inside(e.a) ? e.a : e.b)
+  const buildings: number[] = []
+  const footprints: number[][] = []
+  for (let i = 0; i < full.buildings.length; i += 3) {
+    if (!within(full.buildings[i], full.buildings[i + 1])) continue
+    buildings.push(full.buildings[i], full.buildings[i + 1], full.buildings[i + 2])
+    if (full.footprints) footprints.push(full.footprints[i / 3])
+  }
+  return {
+    ...full,
+    radiusM: r,
+    edges: full.edges.filter((e) => inside(e.a) && inside(e.b)),
+    entries: [...entries],
+    stores: full.stores.filter((s) => within(s.x, s.y)),
+    buildings,
+    ...(full.footprints ? { footprints } : {}),
+  }
+}

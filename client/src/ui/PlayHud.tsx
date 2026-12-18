@@ -29,7 +29,8 @@ function Bar({ value, max, color }: { value: number; max: number; color: string 
 export function PlayHud({ rig }: { rig: CameraRig }) {
   const closePlay = useGame((s) => s.closePlay)
   const center = useGame((s) => s.center)
-  const { status, error, snap, speed, toast, menu, rallyFrom, choose, closeMenu, cancelRally, nextSpeed, restart, start, steer } = usePlay()
+  const { status, error, snap, speed, toast, menu, rallyFrom, placing, choose, closeMenu, cancelRally, nextSpeed, restart, start, steer } = usePlay()
+  const { placeRotate, placeLength, placeConfirm, placeCancel } = usePlay()
 
   // 알림은 잠깐 보이고 사라진다
   const [shownToast, setShownToast] = useState<string | null>(null)
@@ -95,7 +96,9 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
             <Bar value={snap.baseHp} max={snap.baseMax} color="#2563eb" />
           </View>
           <View style={styles.hp}>
-            <Text style={styles.small}>캐릭터 · 병력 {snap.troops}</Text>
+            <Text style={styles.small}>
+              캐릭터 · 병력 {snap.troops} · 바리게이트 {snap.barricades}/{snap.barricadeLimit}
+            </Text>
             <Bar value={snap.playerHp} max={SIM.player.hp} color="#16a34a" />
           </View>
         </View>
@@ -130,7 +133,7 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
       {rallyFrom !== null && !over && (
         <View style={styles.rallyWrap} pointerEvents="box-none">
           <View style={styles.rallyBar}>
-            <Text style={styles.rallyText}>병력이 갈 길을 탭하세요</Text>
+            <Text style={styles.rallyText}>병력이 갈 곳을 탭하세요</Text>
             <Pressable onPress={cancelRally} hitSlop={8}>
               <Text style={styles.rallyCancel}>취소</Text>
             </Pressable>
@@ -169,6 +172,27 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
       )}
 
       {/* 아래: 조이스틱, 속도·그만하기 */}
+      {/* 바리게이트 놓기: 지도를 탭하면 자리를 옮기고, 버튼으로 돌리고 길이를 바꾼다 */}
+      {placing && !over && (
+        <View style={styles.placeWrap} pointerEvents="box-none">
+          <View style={styles.placeCard}>
+            <Text style={styles.placeTitle}>
+              바리게이트 {Math.round(placing.len)}m · 지도를 탭하면 자리를 옮겨요
+            </Text>
+            <View style={styles.row}>
+              <GameButton style={styles.grow} label="↺" color="white" size="sm" onPress={() => placeRotate(15)} />
+              <GameButton style={styles.grow} label="↻" color="white" size="sm" onPress={() => placeRotate(-15)} />
+              <GameButton style={styles.grow} label="−" color="white" size="sm" onPress={() => placeLength(-2)} />
+              <GameButton style={styles.grow} label="+" color="white" size="sm" onPress={() => placeLength(2)} />
+            </View>
+            <View style={styles.row}>
+              <GameButton style={styles.grow} label="취소" color="navy" size="sm" onPress={placeCancel} />
+              <GameButton style={styles.grow} label={`놓기 ${SIM.barricade.cost}`} color="yellow" size="sm" onPress={placeConfirm} />
+            </View>
+          </View>
+        </View>
+      )}
+
       {!over && <Joystick style={styles.stick} onChange={onStick} />}
       <View style={styles.side}>
         <GameButton label={`×${speed}`} color="blue" size="sm" onPress={nextSpeed} />
@@ -235,6 +259,9 @@ const styles = StyleSheet.create({
   optionDetail: { fontFamily: FONT.body, fontSize: 11, color: '#5b6593' },
   cost: { fontFamily: FONT.button, fontSize: 15, color: INK },
   costShort: { color: '#dc2626' },
+  placeWrap: { position: 'absolute', left: 0, right: 0, bottom: 170, alignItems: 'center' },
+  placeCard: { width: '86%', maxWidth: 380, gap: 8, padding: 12, borderRadius: 18, borderWidth: BORDER, borderBottomWidth: LIP, borderColor: INK, backgroundColor: '#ffffff' },
+  placeTitle: { fontFamily: FONT.button, fontSize: 13, color: INK, textAlign: 'center' },
   rallyWrap: { position: 'absolute', left: 0, right: 0, top: 110, alignItems: 'center' },
   rallyBar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, borderWidth: BORDER, borderColor: INK, backgroundColor: '#ccfbf1' },
   rallyText: { fontFamily: FONT.button, fontSize: 14, color: INK },

@@ -1,9 +1,8 @@
 import type { StoreKind } from '../types'
-import { BARRICADE_HALF_WIDTH_M } from '../defense'
 import { SIM } from './config'
-import { buildField, fieldCost, stepOnField, type Cut, type Cuts, type Field, type Goal } from './field'
+import { cellCenter, cellOf, costAt, downhill, INF, navField, nearestOpen, stampSegment, type NavField } from './nav'
 import { randomInt } from './rng'
-import { distToRing, distToSeg, edgeDir, inWall, nearestPos, posXY, type Pos, type World } from './world'
+import { distToRing, distToSeg, inWall, posXY, type World } from './world'
 
 /**
  * 우동디 판 계산 (화면 없이 돈다). 폰·Node 시뮬레이터·서버 기록 확인이 같은 코드를 쓴다.
@@ -14,29 +13,37 @@ import { distToRing, distToSeg, edgeDir, inWall, nearestPos, posXY, type Pos, ty
  *  - 사칙연산과 Math.sqrt만. Math.hypot·sin·cos·atan2·pow 금지 (기기마다 끝자리가 다를 수 있다)
  *  - 플레이어가 하는 일은 모두 Command로만 들어온다. 화면은 state를 직접 바꾸지 않는다
  *  - 배열은 늘 같은 순서로 돈다 (Set·Map 순회로 판을 바꾸지 않는다)
+ *
+ * 이동: 몬스터·병력·캐릭터 모두 길에 묶이지 않고 칸 지도(nav.ts)로 걷는다.
+ * 건물은 아무도 못 지나가고, 몬스터는 폭 약 5m보다 좁은 틈도 못 지나간다. 바리게이트는 아무 데나 놓는 선이다.
  */
 
 export type Mode = 'wave' | 'infinity'
 export type Phase = 'prep' | 'wave' | 'rest' | 'won' | 'lost'
 
-export interface PlayerState {
-  /** 캐릭터가 서 있는 곳 (길 밖도 된다) */
+export interface Point {
   x: number
   y: number
-  /** 캐릭터에서 가장 가까운 길 위 점 (몬스터가 노리는 곳, 길 지도 계산용) */
-  pos: Pos
+}
+
+export interface PlayerState {
+  /** 캐릭터가 서 있는 곳 */
+  x: number
+  y: number
   hp: number
   money: number
   alive: boolean
   /** 본진 가게 번호 (아직 없으면 -1) */
   base: number
-  /** 가는 곳 (없으면 null) */
-  goal: Pos | null
-  /** 조이스틱 방향 (-100~100 정수, 놓으면 null). 있으면 goal보다 먼저. 길에 묶이지 않고 그 방향으로 걷는다 */
+  /** 걸어가는 곳 (없으면 null) */
+  goal: Point | null
+  /** 조이스틱 방향 (-100~100 정수, 놓으면 null). 있으면 goal보다 먼저 */
   steer: { x: number; y: number } | null
   /** 점령하는 가게 (없으면 -1)와 가게 가까이 머문 시간 */
   capturing: number
   captureTime: number
+  /** 판 안 연구 단계 */
+  research: { barricades: number }
 }
 
 export interface StoreState {
@@ -45,9 +52,9 @@ export interface StoreState {
   hp: number
 }
 
-/** 일반 건물: 0 그대로, 1 타워, 2 병영 */
+/** 일반 건물: 0 그대로, 1 타워, 2 병영, 3 무너짐 (다시 못 짓는다) */
 export interface BuildingState {
-  kind: 0 | 1 | 2
+  kind: 0 | 1 | 2 | 3
   owner: number
   hp: number
   cooldown: number
@@ -55,44 +62,39 @@ export interface BuildingState {
   queue: number
   produce: number
   /** 병영: 병력이 모이는 곳 */
-  rally: Pos | null
+  rally: Point | null
 }
 
 export interface BarricadeState {
   owner: number
   alive: boolean
-  /** 놓은 점 */
-  at: Pos
-  x: number
-  y: number
+  /** 선의 양 끝 */
+  x1: number
+  y1: number
+  x2: number
+  y2: number
   hp: number
   maxHp: number
-  /** 이 바리게이트가 끊은 길 자리 */
-  cuts: Array<{ e: number; o: number }>
-  /** 길을 가로지르는 선 [x1, y1, x2, y2] (캐릭터가 넘지 못한다) */
-  ends: [number, number, number, number]
+  /** 마지막으로 맞은 뒤 지난 시간 (초). 맞고 있으면 회복하지 않는다 */
+  calm: number
 }
 
 export interface MonsterState {
-  pos: Pos
+  x: number
+  y: number
   hp: number
   cooldown: number
   /** 0 보통, 아니면 보스 웨이브 번호 (10, 20) */
   boss: number
-  /** 걸을 때 길 폭에서 서는 자리 (-1 왼쪽 끝 ~ 1 오른쪽 끝) */
-  lane: number
-  /** 길에서 가는 방향 (1: a→b, -1: b→a) */
-  dir: number
-  /** 바리게이트·건물에 들러붙은 자리 번호 (줄마다 길 폭만큼). -1이면 걷는 중 */
-  slot: number
 }
 
 export interface TroopState {
   owner: number
-  pos: Pos
+  x: number
+  y: number
   hp: number
   cooldown: number
-  /** 모이는 곳 (병영의 rally) */
+  /** 모이는 곳: 병영 번호, 본진 무료 병력은 -1 - 가게 번호 */
   home: number
 }
 
@@ -123,22 +125,25 @@ export interface GameState {
   kills: number
   /** 웨이브 물량 배수 (혼자 1, 둘이면 2) */
   crowd: number
-  /** 웨이브 모드에서 이 웨이브까지 막으면 승리 (4단계 첫 플레이판은 10) */
+  /** 웨이브 모드에서 이 웨이브까지 막으면 승리 */
   lastWave: number
-  /** 보스를 내보내나 (4단계 첫 플레이판은 안 낸다) */
+  /** 보스를 내보내나 */
   bosses: boolean
 }
 
+export type ResearchItem = 'barricades'
+
 export type Command =
-  | { tick: number; player: number; kind: 'move'; e: number; o: number }
+  | { tick: number; player: number; kind: 'move'; x: number; y: number }
   | { tick: number; player: number; kind: 'steer'; x: number; y: number }
   | { tick: number; player: number; kind: 'capture'; store: number }
-  | { tick: number; player: number; kind: 'barricade'; e: number; o: number }
+  | { tick: number; player: number; kind: 'barricade'; x1: number; y1: number; x2: number; y2: number }
   | { tick: number; player: number; kind: 'demolish'; barricade: number }
   | { tick: number; player: number; kind: 'tower'; building: number }
   | { tick: number; player: number; kind: 'barracks'; building: number }
   | { tick: number; player: number; kind: 'troop'; building: number }
-  | { tick: number; player: number; kind: 'rally'; building: number; e: number; o: number }
+  | { tick: number; player: number; kind: 'rally'; building: number; x: number; y: number }
+  | { tick: number; player: number; kind: 'research'; item: ResearchItem }
 
 export const DT = 1 / SIM.tickHz
 
@@ -150,23 +155,22 @@ export interface Game {
 }
 
 interface Cache {
-  cuts: Cuts
-  /** 몬스터 길 지도: 1 노출된 캐릭터, 2 노출된 건물, 3 본진 (바리게이트를 비싼 길로) */
-  players: Field | null
-  structures: Field | null
-  base: Field | null
-  /** 캐릭터·병력이 가는 곳별 지도 (바리게이트 무시) */
-  walk: Map<string, Field>
-  /** 캐릭터가 마지막으로 있던 길 (바뀌면 1번 지도를 다시) */
-  playerEdges: string
+  /** 칸 → 그 칸을 막은 바리게이트 번호 (없으면 -1) */
+  bar: Int32Array
+  /** 몬스터 길 지도: 1 노출된 캐릭터, 2 노출된 건물, 3 본진 (바리게이트를 아주 비싼 길로) */
+  players: NavField | null
+  structures: NavField | null
+  base: NavField | null
+  /** 캐릭터·병력이 걸어가는 곳(칸)별 지도 (바리게이트에 막힌다) */
+  walk: Map<number, NavField>
+  /** 1번 지도를 만든 캐릭터 칸 (멀리 움직이면 다시) */
+  playerCells: number[]
   dirty: boolean
 }
 
 export function createGame(world: World, opts: { seed: number; mode?: Mode; players?: number; lastWave?: number; bosses?: boolean }): Game {
   const n = opts.players ?? 1
-  const start: Pos = startPos(world)
-  const startXY = { x: 0, y: 0 }
-  posXY(world, start.e, start.o, startXY)
+  const start = startPoint(world)
   const state: GameState = {
     tick: 0,
     rng: opts.seed | 0,
@@ -180,9 +184,8 @@ export function createGame(world: World, opts: { seed: number; mode?: Mode; play
     zoneTurn: 0,
     bossPending: 0,
     players: Array.from({ length: n }, () => ({
-      x: startXY.x,
-      y: startXY.y,
-      pos: { ...start },
+      x: start.x,
+      y: start.y,
       hp: SIM.player.hp,
       money: SIM.startMoney,
       alive: true,
@@ -191,6 +194,7 @@ export function createGame(world: World, opts: { seed: number; mode?: Mode; play
       steer: null,
       capturing: -1,
       captureTime: 0,
+      research: { barricades: 0 },
     })),
     stores: world.stores.map(() => ({ owner: -1, hp: 0 })),
     buildings: world.buildings.map(() => ({ kind: 0, owner: -1, hp: 0, cooldown: 0, queue: 0, produce: 0, rally: null })),
@@ -211,18 +215,39 @@ export function loadGame(world: World, state: GameState): Game {
 }
 
 function emptyCache(world: World): Cache {
-  return { cuts: new Array(world.edgeLen.length), players: null, structures: null, base: null, walk: new Map(), playerEdges: '', dirty: true }
+  const N = world.nav.n * world.nav.n
+  return { bar: new Int32Array(N).fill(-1), players: null, structures: null, base: null, walk: new Map(), playerCells: [], dirty: true }
 }
 
-/** 캐릭터가 생겨나는 곳: 맵 중심 노드 */
-function startPos(world: World): Pos {
-  const e = world.adj[world.center][0]
-  return { e, o: world.edgeA[e] === world.center ? 0 : world.edgeLen[e] }
+/** 캐릭터가 생겨나는 곳: 맵 중심 노드 (막혀 있으면 가장 가까운 열린 칸) */
+function startPoint(world: World): Point {
+  const x = world.nodeX[world.center] ?? 0
+  const y = world.nodeY[world.center] ?? 0
+  const c = nearestOpen(world.nav, world.nav.solid, null, x, y, 20)
+  return c >= 0 && world.nav.solid[cellOf(world.nav, x, y)] ? cellCenter(world.nav, c, { x: 0, y: 0 }) : { x, y }
+}
+
+/** 판 안 연구 비용 (단계마다 growth배, 정수) */
+export function researchCost(item: ResearchItem, level: number): number {
+  const r = SIM.research[item]
+  return Math.round(grow(r.cost, r.growth, level))
+}
+
+/** 지금 세워 둘 수 있는 바리게이트 수 */
+export function barricadeLimit(p: PlayerState): number {
+  return SIM.barricade.limit + p.research.barricades
+}
+
+export function barricadesUp(state: GameState, player: number): number {
+  let n = 0
+  for (const b of state.barricades) if (b.alive && b.owner === player) n++
+  return n
 }
 
 // ── 명령 ──────────────────────────────────────────────────────
 
-const validPos = (world: World, e: number, o: number) => Number.isInteger(e) && e >= 0 && e < world.edgeLen.length && o >= 0 && o <= world.edgeLen[e]
+const finite = (...v: number[]) => v.every((x) => typeof x === 'number' && Number.isFinite(x))
+const inMap = (world: World, x: number, y: number) => x * x + y * y <= world.map.radiusM * world.map.radiusM
 
 /** 명령 하나를 지금 상태에 적용한다. 할 수 없는 명령(돈 부족 등)은 그냥 무시한다. 적용했으면 true */
 export function applyCommand(game: Game, cmd: Command): boolean {
@@ -231,8 +256,10 @@ export function applyCommand(game: Game, cmd: Command): boolean {
   if (!p || !p.alive || state.phase === 'won' || state.phase === 'lost') return false
   switch (cmd.kind) {
     case 'move': {
-      if (!validPos(world, cmd.e, cmd.o)) return false
-      p.goal = { e: cmd.e, o: cmd.o }
+      if (!finite(cmd.x, cmd.y) || !inMap(world, cmd.x, cmd.y)) return false
+      refresh(game)
+      if (!canWalk(game, p, cmd.x, cmd.y)) return false
+      p.goal = { x: cmd.x, y: cmd.y }
       p.steer = null
       p.capturing = -1
       p.captureTime = 0
@@ -253,20 +280,24 @@ export function applyCommand(game: Game, cmd: Command): boolean {
       if (p.money < cost) return false
       // 가게 가까이면 그 자리에서, 아니면 가게 앞 길까지 걸어가서 (바리게이트에 막혀 못 가면 안 된다)
       const near = inCaptureRange(world, p, cmd.store)
+      const at = storeDoor(world, cmd.store)
       if (!near) {
         refresh(game)
-        if (fieldCost(world, walkField(game, store.access), game.cache.cuts, p.pos) === Infinity) return false
+        if (!canWalk(game, p, at.x, at.y)) return false
       }
-      p.goal = near ? null : { ...store.access }
+      p.goal = near ? null : at
       p.capturing = cmd.store
       p.captureTime = 0
       return true
     }
     case 'barricade': {
-      if (!validPos(world, cmd.e, cmd.o) || p.money < SIM.barricade.cost) return false
-      const b = makeBarricade(world, cmd.player, cmd.e, cmd.o)
+      if (!finite(cmd.x1, cmd.y1, cmd.x2, cmd.y2)) return false
+      const len = Math.sqrt((cmd.x2 - cmd.x1) * (cmd.x2 - cmd.x1) + (cmd.y2 - cmd.y1) * (cmd.y2 - cmd.y1))
+      if (len < SIM.barricade.minLength - 0.05 || len > SIM.barricade.maxLength + 0.05) return false
+      if (!inMap(world, cmd.x1, cmd.y1) || !inMap(world, cmd.x2, cmd.y2)) return false
+      if (p.money < SIM.barricade.cost || barricadesUp(state, cmd.player) >= barricadeLimit(p)) return false
       p.money -= SIM.barricade.cost
-      state.barricades.push(b)
+      state.barricades.push({ owner: cmd.player, alive: true, x1: cmd.x1, y1: cmd.y1, x2: cmd.x2, y2: cmd.y2, hp: SIM.barricade.hp, maxHp: SIM.barricade.hp, calm: 0 })
       game.cache.dirty = true
       return true
     }
@@ -290,7 +321,7 @@ export function applyCommand(game: Game, cmd: Command): boolean {
       b.cooldown = 0
       b.queue = 0
       b.produce = 0
-      b.rally = cmd.kind === 'barracks' ? { ...world.buildings[cmd.building].access } : null
+      b.rally = cmd.kind === 'barracks' ? buildingDoor(world, cmd.building) : null
       game.cache.dirty = true
       return true
     }
@@ -304,57 +335,36 @@ export function applyCommand(game: Game, cmd: Command): boolean {
     }
     case 'rally': {
       const b = state.buildings[cmd.building]
-      if (!b || b.kind !== 2 || b.owner !== cmd.player || !validPos(world, cmd.e, cmd.o)) return false
-      b.rally = { e: cmd.e, o: cmd.o }
+      if (!b || b.kind !== 2 || b.owner !== cmd.player || !finite(cmd.x, cmd.y) || !inMap(world, cmd.x, cmd.y)) return false
+      if (world.nav.solid[cellOf(world.nav, cmd.x, cmd.y)]) return false
+      b.rally = { x: cmd.x, y: cmd.y }
+      return true
+    }
+    case 'research': {
+      if (cmd.item !== 'barricades' || p.base < 0) return false
+      const cost = researchCost(cmd.item, p.research.barricades)
+      if (p.money < cost) return false
+      p.money -= cost
+      p.research.barricades++
       return true
     }
   }
 }
 
-/** 길 위 점에 놓는 바리게이트 선의 양 끝 [x1, y1, x2, y2] (길에 수직, 큰길은 넓게) */
-export function barricadeEnds(world: World, e: number, o: number): [number, number, number, number] {
-  const at = { x: 0, y: 0 }
-  posXY(world, e, o, at)
-  const { dx, dy } = edgeDir(world, e, o)
-  const half = world.edgeMajor[e] ? BARRICADE_HALF_WIDTH_M.major : BARRICADE_HALF_WIDTH_M.minor
-  return [at.x + dy * half, at.y - dx * half, at.x - dy * half, at.y + dx * half]
+/** 가게 앞 (가게에서 가장 가까운 길 위 점): 점령하러 걸어가는 곳 */
+export function storeDoor(world: World, s: number): Point {
+  const a = world.stores[s].access
+  const out = { x: 0, y: 0 }
+  posXY(world, a.e, a.o, out)
+  return out
 }
 
-/** 길 위 점에 길을 가로지르는 바리게이트. 그 선과 만나는 길(나란한 차선 포함)은 모두 끊긴다 */
-function makeBarricade(world: World, owner: number, e: number, o: number): BarricadeState {
-  const at = { x: 0, y: 0 }
-  posXY(world, e, o, at)
-  const [x1, y1, x2, y2] = barricadeEnds(world, e, o)
-  const cuts: Array<{ e: number; o: number }> = [{ e, o }]
-  const minX = Math.min(x1, x2)
-  const maxX = Math.max(x1, x2)
-  const minY = Math.min(y1, y2)
-  const maxY = Math.max(y1, y2)
-  for (let i = 0; i < world.edgePts.length; i++) {
-    if (i === e) continue
-    const pts = world.edgePts[i]
-    const cum = world.edgeCum[i]
-    for (let k = 0; k + 3 < pts.length; k += 2) {
-      const ax = pts[k]
-      const ay = pts[k + 1]
-      const bx = pts[k + 2]
-      const by = pts[k + 3]
-      if (Math.max(ax, bx) < minX || Math.min(ax, bx) > maxX || Math.max(ay, by) < minY || Math.min(ay, by) > maxY) continue
-      // 선분 교차: a + t(b-a) = p1 + u(p2-p1)
-      const rx = bx - ax
-      const ry = by - ay
-      const sx = x2 - x1
-      const sy = y2 - y1
-      const den = rx * sy - ry * sx
-      if (den === 0) continue
-      const t = ((x1 - ax) * sy - (y1 - ay) * sx) / den
-      const u = ((x1 - ax) * ry - (y1 - ay) * rx) / den
-      if (t < 0 || t > 1 || u < 0 || u > 1) continue
-      cuts.push({ e: i, o: cum[k / 2] + (cum[k / 2 + 1] - cum[k / 2]) * t })
-      break
-    }
-  }
-  return { owner, alive: true, at: { e, o }, x: at.x, y: at.y, hp: SIM.barricade.hp, maxHp: SIM.barricade.hp, cuts, ends: [x1, y1, x2, y2] }
+/** 건물 앞 길 위 점: 병영 병력이 처음 모이는 곳 */
+export function buildingDoor(world: World, b: number): Point {
+  const a = world.buildings[b].access
+  const out = { x: 0, y: 0 }
+  posXY(world, a.e, a.o, out)
+  return out
 }
 
 // ── 한 틱 ─────────────────────────────────────────────────────
@@ -376,59 +386,143 @@ export function step(game: Game, commands: Command[] = []): void {
   state.tick++
 }
 
+/** 1번 지도를 다시 만드는 거리 (칸). 캐릭터가 이만큼 움직이면 다시 */
+const PLAYER_FIELD_SLACK = 3
+
 /** 바리게이트·건물·캐릭터 위치가 바뀌었으면 길 지도를 다시 만든다 */
 function refresh(game: Game) {
   const { world, state, cache } = game
-  const edges = state.players.map((p) => (p.alive ? p.pos.e : -1)).join(',')
-  if (!cache.dirty && edges === cache.playerEdges && cache.players) return
+  const nav = world.nav
+  const mask = nav.monsterMask
   if (cache.dirty) {
     cache.walk.clear()
-    cache.cuts = new Array(world.edgeLen.length)
+    cache.bar.fill(-1)
     state.barricades.forEach((b, i) => {
-      if (!b.alive) return
-      for (const c of b.cuts) (cache.cuts[c.e] ??= []).push({ o: c.o, b: i } satisfies Cut)
+      if (b.alive) stampSegment(nav, cache.bar, i, b.x1, b.y1, b.x2, b.y2)
     })
-    const goals: Goal[] = []
+    const goals: Array<{ c: number; id: number }> = []
     state.stores.forEach((s, i) => {
-      if (s.owner >= 0) goals.push({ ...world.stores[i].access, id: i })
+      if (s.owner >= 0) structureSeeds(game, i, goals)
     })
     state.buildings.forEach((b, i) => {
-      if (b.kind !== 0) goals.push({ ...world.buildings[i].access, id: 100000 + i })
+      if (b.kind === 1 || b.kind === 2) structureSeeds(game, 100000 + i, goals)
     })
-    cache.structures = buildField(world, goals, cache.cuts, 1, 0)
-    const bases: Goal[] = []
+    cache.structures = navField(nav, goals, mask, cache.bar, -1)
+    const bases: Array<{ c: number; id: number }> = []
     state.players.forEach((p) => {
-      if (p.base >= 0 && state.stores[p.base].owner >= 0) bases.push({ ...world.stores[p.base].access, id: p.base })
+      if (p.base >= 0 && state.stores[p.base].owner >= 0) structureSeeds(game, p.base, bases)
     })
-    // 본진이 없으면(점령 전) 맵 중심으로
-    if (bases.length === 0) bases.push({ ...startPos(world), id: -1 })
-    cache.base = buildField(world, bases, cache.cuts, 2, SIM.barricadePenalty)
+    // 본진이 없으면(점령 전) 맵 중심으로 (때리지는 않는다)
+    if (bases.length === 0) {
+      const s = startPoint(world)
+      const c = nearestOpen(nav, mask, null, s.x, s.y, 50)
+      if (c >= 0) bases.push({ c, id: -1 })
+    }
+    cache.base = navField(nav, bases, mask, cache.bar, SIM.nav.barricadePenalty)
   }
-  if (cache.dirty || edges !== cache.playerEdges || !cache.players) {
-    const goals: Goal[] = []
-    state.players.forEach((p, i) => {
-      if (p.alive) goals.push({ ...p.pos, id: i })
+  const cells = state.players.map((p) => (p.alive ? cellOf(nav, p.x, p.y) : -1))
+  const moved =
+    !cache.players ||
+    cells.length !== cache.playerCells.length ||
+    cells.some((c, i) => {
+      const o = cache.playerCells[i]
+      if (c < 0 || o < 0) return c !== o
+      const dj = Math.abs(Math.floor(c / nav.n) - Math.floor(o / nav.n))
+      const di = Math.abs((c % nav.n) - (o % nav.n))
+      return di > PLAYER_FIELD_SLACK || dj > PLAYER_FIELD_SLACK
     })
-    cache.players = buildField(world, goals, cache.cuts, 1, 0)
-    cache.playerEdges = edges
+  if (cache.dirty || moved) {
+    const goals: Array<{ c: number; id: number }> = []
+    state.players.forEach((p, i) => {
+      if (p.alive) aroundSeeds(nav, mask, cache.bar, p.x, p.y, SIM.monster.reach + 1, i, goals)
+    })
+    // 캐릭터는 가까운 몬스터만 쫓는다 (길로 aggro m 안). 먼 몬스터는 건물·본진으로
+    cache.players = navField(nav, goals, mask, cache.bar, -1, Math.round((SIM.monster.aggro / nav.cell) * 10))
+    cache.playerCells = cells
   }
   cache.dirty = false
 }
 
-function walkField(game: Game, to: Pos): Field {
-  const key = `${to.e}:${to.o}`
-  let f = game.cache.walk.get(key)
+/** (x, y)에서 r 안의 몬스터가 설 수 있는 칸을 목표로 */
+function aroundSeeds(nav: World['nav'], mask: Uint8Array, bar: Int32Array, x: number, y: number, r: number, id: number, out: Array<{ c: number; id: number }>) {
+  const k = Math.ceil(r / nav.cell) + 1
+  const c0 = cellOf(nav, x, y)
+  const j0 = Math.floor(c0 / nav.n)
+  const i0 = c0 - j0 * nav.n
+  const at = { x: 0, y: 0 }
+  for (let dj = -k; dj <= k; dj++)
+    for (let di = -k; di <= k; di++) {
+      const i = i0 + di
+      const j = j0 + dj
+      if (i < 0 || j < 0 || i >= nav.n || j >= nav.n) continue
+      const c = j * nav.n + i
+      if (mask[c] || bar[c] >= 0) continue
+      cellCenter(nav, c, at)
+      if ((at.x - x) * (at.x - x) + (at.y - y) * (at.y - y) <= r * r) out.push({ c, id })
+    }
+}
+
+/** 건물(가게: id = 번호, 일반 건물: 100000 + 번호)을 때릴 수 있는 칸: 벽에서 hitRange 안의 열린 칸. 없으면 건물 앞 길 */
+function structureSeeds(game: Game, id: number, out: Array<{ c: number; id: number }>) {
+  const { world, cache } = game
+  const nav = world.nav
+  const mask = nav.monsterMask
+  const ring = id >= 100000 ? world.buildings[id - 100000].ring : world.stores[id].building?.ring ?? null
+  const center = id >= 100000 ? world.buildings[id - 100000] : world.stores[id]
+  const r = SIM.monster.hitRange
+  const before = out.length
+  if (ring) {
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    for (let k = 0; k < ring.length; k += 2) {
+      minX = Math.min(minX, ring[k])
+      maxX = Math.max(maxX, ring[k])
+      minY = Math.min(minY, ring[k + 1])
+      maxY = Math.max(maxY, ring[k + 1])
+    }
+    const i0 = Math.max(0, Math.floor((minX - r - nav.ox) / nav.cell))
+    const i1 = Math.min(nav.n - 1, Math.floor((maxX + r - nav.ox) / nav.cell))
+    const j0 = Math.max(0, Math.floor((minY - r - nav.oy) / nav.cell))
+    const j1 = Math.min(nav.n - 1, Math.floor((maxY + r - nav.oy) / nav.cell))
+    const at = { x: 0, y: 0 }
+    for (let j = j0; j <= j1; j++)
+      for (let i = i0; i <= i1; i++) {
+        const c = j * nav.n + i
+        if (mask[c] || cache.bar[c] >= 0) continue
+        cellCenter(nav, c, at)
+        if (distToRing(ring, at.x, at.y) <= r) out.push({ c, id })
+      }
+  } else aroundSeeds(nav, mask, cache.bar, center.x, center.y, r, id, out)
+  if (out.length === before) {
+    const door = id >= 100000 ? buildingDoor(world, id - 100000) : storeDoor(world, id)
+    aroundSeeds(nav, mask, cache.bar, door.x, door.y, r, id, out)
+  }
+}
+
+/** 걸어가는 곳(칸)별 지도 (건물·바리게이트에 막힌다) */
+function walkField(game: Game, to: Point): NavField {
+  const nav = game.world.nav
+  const c = cellOf(nav, to.x, to.y)
+  let f = game.cache.walk.get(c)
   if (!f) {
     if (game.cache.walk.size > 64) game.cache.walk.clear()
-    // 캐릭터도 바리게이트를 넘지 못한다
-    f = buildField(game.world, [{ ...to, id: 0 }], game.cache.cuts, 1, 0)
-    game.cache.walk.set(key, f)
+    f = navField(nav, [{ c, id: 0 }], nav.solid, game.cache.bar, -1)
+    game.cache.walk.set(c, f)
   }
   return f
 }
 
+/** 지금 자리에서 (x, y)까지 걸어갈 수 있나 */
+function canWalk(game: Game, from: Point, x: number, y: number): boolean {
+  const nav = game.world.nav
+  const f = walkField(game, { x, y })
+  return costAt(nav, f, nav.solid, game.cache.bar, cellOf(nav, from.x, from.y)) < INF
+}
+
 function phaseTick(game: Game) {
-  const { state, world } = game
+  const { state } = game
   if (state.phase === 'prep' || state.phase === 'rest') {
     state.timer -= DT
     if (state.timer <= 0) startWave(game)
@@ -457,7 +551,6 @@ function phaseTick(game: Game) {
     state.phase = 'rest'
     state.timer = SIM.restSeconds
   }
-  void world
 }
 
 /** 반복 곱셈 (Math.pow는 기기마다 끝자리가 다를 수 있다) */
@@ -486,15 +579,30 @@ function startWave(game: Game) {
 }
 
 function spawnMonster(game: Game, boss: number) {
-  const { state, world } = game
+  const { state, world, cache } = game
   if (state.zones.length === 0) return
   const node = state.zones[state.zoneTurn % state.zones.length]
   state.zoneTurn++
-  const e = world.adj[node][0]
-  const pos = { e, o: world.edgeA[e] === node ? 0 : world.edgeLen[e] }
+  // 외곽 길 끝에서 조금 안쪽 열린 칸
+  let x = world.nodeX[node]
+  let y = world.nodeY[node]
+  const r = world.map.radiusM - 3
+  const d = Math.sqrt(x * x + y * y)
+  if (d > r) {
+    x = (x * r) / d
+    y = (y * r) / d
+  }
+  const c = nearestOpen(world.nav, world.nav.monsterMask, cache.bar, x, y, 10)
+  if (c >= 0) cellCenter(world.nav, c, scratch)
+  else {
+    scratch.x = x
+    scratch.y = y
+  }
+  // 한 자리에 겹치지 않게 칸 안에서 조금씩 비킨다
+  const jx = (randomInt(state, 101) - 50) / 100
+  const jy = (randomInt(state, 101) - 50) / 100
   const b = boss ? SIM.bosses[boss] : null
-  const lane = (randomInt(state, 201) - 100) / 100
-  state.monsters.push({ pos, hp: b ? b.hp : monsterHp(state.wave), cooldown: 0, boss, lane, dir: pos.o === 0 ? 1 : -1, slot: -1 })
+  state.monsters.push({ x: scratch.x + jx, y: scratch.y + jy, hp: b ? b.hp : monsterHp(state.wave), cooldown: 0, boss })
 }
 
 function income(game: Game) {
@@ -505,21 +613,19 @@ function income(game: Game) {
   })
 }
 
-/** 가게 가운데 점에서 captureRange 안이거나, 가게 앞 길 점에 닿았으면 점령할 수 있다 */
-export function inCaptureRange(world: World, p: PlayerState, store: number): boolean {
+/** 가게 가운데 점에서 captureRange 안이거나, 가게 벽 가까이, 또는 가게 앞 길 점에 닿았으면 점령할 수 있다 */
+export function inCaptureRange(world: World, p: Point, store: number): boolean {
   const s = world.stores[store]
-  const px = p.x
-  const py = p.y
   const r = SIM.player.captureRange
-  if (dist2(px, py, s.x, s.y) <= r * r) return true
-  if (s.building && distToRing(s.building.ring, px, py) <= SIM.player.captureWallRange) return true
-  posXY(world, s.access.e, s.access.o, scratch)
-  return dist2(px, py, scratch.x, scratch.y) <= ACCESS_REACH_M * ACCESS_REACH_M
+  if (dist2(p.x, p.y, s.x, s.y) <= r * r) return true
+  if (s.building && distToRing(s.building.ring, p.x, p.y) <= SIM.player.captureWallRange) return true
+  const door = storeDoor(world, store)
+  return dist2(p.x, p.y, door.x, door.y) <= ACCESS_REACH_M * ACCESS_REACH_M
 }
 const ACCESS_REACH_M = 10
 
 /** 타워·병영을 지을 만큼 건물 가까이 있나 (윤곽을 모르면 가운데 점에서 buildRange + 10m) */
-export function inBuildRange(world: World, p: PlayerState, building: number): boolean {
+export function inBuildRange(world: World, p: Point, building: number): boolean {
   const w = world.buildings[building]
   if (!w) return false
   const r = SIM.player.buildRange
@@ -527,10 +633,7 @@ export function inBuildRange(world: World, p: PlayerState, building: number): bo
   return dist2(p.x, p.y, w.x, w.y) <= (r + 10) * (r + 10)
 }
 
-/** 캐릭터 기준 길 점을 찾는 거리 (이보다 멀리 길에서 떨어질 수는 없다) */
-const ANCHOR_M = 120
-
-/** 조이스틱: 그 방향으로 자유롭게 걷는다 (맵 원 안에서). 기준 길 점은 가장 가까운 (맵 중심과 이어진) 길 */
+/** 조이스틱: 그 방향으로 자유롭게 걷는다 (맵 원 안에서). 건물 벽과 바리게이트는 뚫지 못한다 */
 function freeMove(game: Game, p: PlayerState, dist: number) {
   const { world } = game
   const st = p.steer!
@@ -550,28 +653,23 @@ function freeMove(game: Game, p: PlayerState, dist: number) {
   if (ny !== p.y) tryMove(game, p, p.x, ny)
 }
 
-/** (nx, ny)로 갈 수 있으면 간다: 건물 벽 안, 바리게이트 너머, 길에서 너무 먼 곳은 못 간다 */
+/** (nx, ny)로 갈 수 있으면 간다: 건물 벽 안, 바리게이트 너머는 못 간다 */
 function tryMove(game: Game, p: PlayerState, nx: number, ny: number): boolean {
   const { world, state } = game
   if (inWall(world, nx, ny) && !inWall(world, p.x, p.y)) return false
   const rad = SIM.player.radius
   for (const b of state.barricades) {
     if (!b.alive) continue
-    const [x1, y1, x2, y2] = b.ends
-    if (crosses(p.x, p.y, nx, ny, x1, y1, x2, y2)) return false
-    const dNew = distToSeg(nx, ny, x1, y1, x2, y2)
-    if (dNew < rad && dNew < distToSeg(p.x, p.y, x1, y1, x2, y2)) return false
+    if (crosses(p.x, p.y, nx, ny, b.x1, b.y1, b.x2, b.y2)) return false
+    const dNew = distToSeg(nx, ny, b.x1, b.y1, b.x2, b.y2)
+    if (dNew < rad && dNew < distToSeg(p.x, p.y, b.x1, b.y1, b.x2, b.y2)) return false
   }
-  const near = nearestPos(world, nx, ny, ANCHOR_M, (e) => world.mainEdge[e] === 1)
-  // 길에서 너무 멀어지는 쪽으로는 가지 않는다
-  if (!near) return false
   p.x = nx
   p.y = ny
-  p.pos = near.pos
   return true
 }
 
-/** 선분 p1-p2와 q1-q2가 서로 가로지르나 */
+/** 선분 a-b와 c-d가 서로 가로지르나 */
 function crosses(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number): boolean {
   const d1 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx)
   const d2 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx)
@@ -580,24 +678,80 @@ function crosses(ax: number, ay: number, bx: number, by: number, cx: number, cy:
   return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
 }
 
+/**
+ * 칸 지도를 따라 한 걸음. 목표 칸에 닿으면 목표 점으로 곧장.
+ * 나아갈 수 없으면(길이 막힘) false. 닿았으면 'arrived'
+ */
+function walkStep(game: Game, u: Point, to: Point, dist: number): boolean | 'arrived' {
+  const nav = game.world.nav
+  const bar = game.cache.bar
+  const f = walkField(game, to)
+  const c = cellOf(nav, u.x, u.y)
+  const cost = costAt(nav, f, nav.solid, bar, c)
+  if (cost >= INF) return false
+  let tx = to.x
+  let ty = to.y
+  if (cost > 14) {
+    const nc = downhill(nav, f, nav.solid, bar, c, false)
+    if (nc < 0) return false
+    cellCenter(nav, nc, scratch)
+    tx = scratch.x
+    ty = scratch.y
+  }
+  const dx = tx - u.x
+  const dy = ty - u.y
+  const d = Math.sqrt(dx * dx + dy * dy)
+  if (d <= dist) {
+    if (tx === to.x && ty === to.y) {
+      u.x = to.x
+      u.y = to.y
+      return 'arrived'
+    }
+    moveOnGrid(game, u, tx, ty, nav.solid)
+    return true
+  }
+  moveOnGrid(game, u, u.x + (dx / d) * dist, u.y + (dy / d) * dist, nav.solid)
+  return true
+}
+
+/** 칸이 열려 있으면 간다 (막히면 x만·y만 미끄러진다). 지금 칸이 막혀 있으면 빠져나가는 건 된다 */
+function moveOnGrid(game: Game, u: Point, nx: number, ny: number, mask: Uint8Array): boolean {
+  const nav = game.world.nav
+  const bar = game.cache.bar
+  const here = cellOf(nav, u.x, u.y)
+  const ok = (x: number, y: number) => {
+    const c = cellOf(nav, x, y)
+    return c === here || (!mask[c] && bar[c] < 0)
+  }
+  if (ok(nx, ny)) {
+    u.x = nx
+    u.y = ny
+    return true
+  }
+  if (ok(nx, u.y)) {
+    u.x = nx
+    return true
+  }
+  if (ok(u.x, ny)) {
+    u.y = ny
+    return true
+  }
+  return false
+}
+
 function movePlayers(game: Game) {
   const { state, world } = game
   state.players.forEach((p, i) => {
     if (!p.alive) return
     if (p.steer) freeMove(game, p, SIM.player.speed * DT)
     else if (p.goal) {
-      const f = walkField(game, p.goal)
-      // 바리게이트가 생겨 갈 수 없게 되면 그만 간다
-      if (fieldCost(world, f, game.cache.cuts, p.pos) === Infinity) {
+      const r = walkStep(game, p, p.goal, SIM.player.speed * DT)
+      if (r === 'arrived') p.goal = null
+      else if (r === false) {
+        // 바리게이트가 생겨 갈 수 없게 되면 그만 간다
         p.goal = null
         if (p.capturing >= 0 && !inCaptureRange(world, p, p.capturing)) p.capturing = -1
-        return
       }
-      const r = stepOnField(world, f, game.cache.cuts, p.pos, SIM.player.speed * DT)
-      if (r.goal) p.goal = null
-      posXY(world, p.pos.e, p.pos.o, scratch)
-      p.x = scratch.x
-      p.y = scratch.y
     }
     if (p.capturing < 0) return
     const s = p.capturing
@@ -618,7 +772,8 @@ function movePlayers(game: Game) {
       state.stores[s].hp = SIM.stores[kind].hp
       if (p.base < 0 || state.stores[p.base].owner !== i) {
         p.base = s
-        for (let k = 0; k < SIM.freeTroops; k++) state.troops.push(newTroop(i, world.stores[s].access, -1 - s))
+        const door = storeDoor(world, s)
+        for (let k = 0; k < SIM.freeTroops; k++) state.troops.push(newTroop(i, door, -1 - s))
       }
       game.cache.dirty = true
     }
@@ -627,61 +782,25 @@ function movePlayers(game: Game) {
   })
 }
 
-function newTroop(owner: number, at: Pos, home: number): TroopState {
-  return { owner, pos: { ...at }, hp: SIM.troop.hp, cooldown: 0, home }
+function newTroop(owner: number, at: Point, home: number): TroopState {
+  return { owner, x: at.x, y: at.y, hp: SIM.troop.hp, cooldown: 0, home }
 }
 
-/** 몬스터·병력 위치 (그리기·사거리 계산용, 틱마다 다시) */
 const scratch = { x: 0, y: 0 }
-
-/**
- * 몬스터가 서 있는 실제 자리: 길 점에서 길 폭으로 비켜 선다.
- * 걸을 땐 자기 자리(lane), 들러붙으면 줄마다 길 폭만큼 나란히, 다음 줄은 뒤로
- */
-export function monsterPoint(world: World, m: MonsterState, out: { x: number; y: number }) {
-  posXY(world, m.pos.e, m.pos.o, out)
-  const { dx, dy } = edgeDir(world, m.pos.e, m.pos.o)
-  const width = world.edgeMajor[m.pos.e] ? SIM.monster.roadWidth.major : SIM.monster.roadWidth.minor
-  let side: number
-  let back = 0
-  if (m.slot >= 0) {
-    const per = perRow(world, m.pos.e)
-    const row = Math.floor(m.slot / per)
-    const col = m.slot - row * per
-    side = (col - (per - 1) / 2) * SIM.monster.spacing
-    back = row * SIM.monster.spacing
-  } else side = m.lane * (width / 2 - 0.8)
-  // 옆: 가는 방향의 오른쪽 (dy, -dx). 뒤: 가는 방향 반대
-  out.x += dy * side - dx * m.dir * back
-  out.y += -dx * side - dy * m.dir * back
-}
-
-/** 한 줄에 나란히 들러붙는 몬스터 수 */
-function perRow(world: World, e: number): number {
-  const width = world.edgeMajor[e] ? SIM.monster.roadWidth.major : SIM.monster.roadWidth.minor
-  return Math.max(2, Math.floor(width / SIM.monster.spacing))
-}
-
-function monsterXY(game: Game): Float64Array {
-  const { state, world } = game
-  const xy = new Float64Array(state.monsters.length * 2)
-  state.monsters.forEach((m, i) => {
-    monsterPoint(world, m, scratch)
-    xy[i * 2] = scratch.x
-    xy[i * 2 + 1] = scratch.y
-  })
-  return xy
-}
 
 const dist2 = (ax: number, ay: number, bx: number, by: number) => (ax - bx) * (ax - bx) + (ay - by) * (ay - by)
 
 /**
  * 몬스터: 가는 길에 마주친 병력·캐릭터를 먼저 때리고, 아니면 목표 순서대로 간다
- *  1 바리게이트 밖에 나온 캐릭터 → 2 막히지 않은 건물(본진·가게·타워·병영) → 3 본진 가는 길의 첫 바리게이트
+ *  1 바리게이트 밖에 나온 캐릭터 (길로 aggro m 안이면) → 2 막히지 않은 건물(본진·가게·타워·병영) → 3 다 막혔으면 본진 가는 길의 바리게이트
  * 보스는 사거리 안의 가장 가까운 것(건물·바리게이트·병력·캐릭터)을 먼저 쏜다.
+ * 몬스터끼리는 겹치지 않게 밀어낸다 (바리게이트 앞에 나란히 붙고, 뒤는 줄을 선다).
  */
 function moveMonsters(game: Game) {
   const { state, world, cache } = game
+  const nav = world.nav
+  const mask = nav.monsterMask
+  const bar = cache.bar
   // 때릴 수 있는 유닛 위치
   const unitXY: number[] = []
   const unitRef: Array<{ kind: 'player' | 'troop'; i: number }> = []
@@ -691,37 +810,25 @@ function moveMonsters(game: Game) {
     unitRef.push({ kind: 'player', i })
   })
   state.troops.forEach((t, i) => {
-    posXY(world, t.pos.e, t.pos.o, scratch)
-    unitXY.push(scratch.x, scratch.y)
+    unitXY.push(t.x, t.y)
     unitRef.push({ kind: 'troop', i })
   })
   const reach2 = SIM.monster.reach * SIM.monster.reach
-  /** 바리게이트·건물·캐릭터마다 이번 틱에 들러붙은 몬스터 수 (자리 번호) */
-  const crowd = new Map<number, number>()
-  const takeSlot = (m: MonsterState, key: number): boolean => {
-    const k = crowd.get(key) ?? 0
-    crowd.set(key, k + 1)
-    m.slot = k
-    return Math.floor(k / perRow(world, m.pos.e)) < SIM.monster.attackRows
-  }
+  crowdBuckets(game)
   for (const m of state.monsters) {
     if (m.hp <= 0) continue
     m.cooldown -= DT
-    m.slot = -1
-    monsterPoint(world, m, scratch)
-    const mx = scratch.x
-    const my = scratch.y
     const boss = m.boss ? SIM.bosses[m.boss] : null
     const damage = boss ? boss.damage : SIM.monster.damage
     const cooldown = boss ? boss.cooldown : SIM.monster.cooldown
 
-    if (boss && bossShoot(game, m, mx, my, boss.range, unitXY, unitRef)) continue
+    if (boss && bossShoot(game, m, boss.range, unitXY, unitRef)) continue
 
     // 근처 병력·캐릭터
     let hit = -1
     let hitD = reach2
     for (let k = 0; k < unitRef.length; k++) {
-      const d = dist2(mx, my, unitXY[k * 2], unitXY[k * 2 + 1])
+      const d = dist2(m.x, m.y, unitXY[k * 2], unitXY[k * 2 + 1])
       if (d <= hitD) {
         hitD = d
         hit = k
@@ -736,45 +843,169 @@ function moveMonsters(game: Game) {
     }
 
     // 목표 고르기: 닿을 수 있는 첫 지도
+    const c = cellOf(nav, m.x, m.y)
     let field = cache.players!
-    if (fieldCost(world, field, cache.cuts, m.pos) === Infinity) {
+    let k = costAt(nav, field, mask, bar, c)
+    if (k >= INF) {
       field = cache.structures!
-      if (fieldCost(world, field, cache.cuts, m.pos) === Infinity) field = cache.base!
+      k = costAt(nav, field, mask, bar, c)
+      if (k >= INF) {
+        field = cache.base!
+        k = costAt(nav, field, mask, bar, c)
+      }
     }
-    const speed = boss ? boss.speed : SIM.monster.speed
-    const fromE = m.pos.e
-    const fromO = m.pos.o
-    const r = stepOnField(world, field, cache.cuts, m.pos, speed * DT, SIM.monster.reach)
-    if (m.pos.e !== fromE) m.dir = m.pos.o < world.edgeLen[m.pos.e] / 2 ? 1 : -1
-    else if (m.pos.o !== fromO) m.dir = m.pos.o > fromO ? 1 : -1
-    // 들러붙기: 같은 대상에 붙은 몬스터는 길 폭에 나란히, 넘치면 뒷줄 (앞 몇 줄만 때린다)
-    let front = true
-    if (r.blockedBy >= 0) front = takeSlot(m, r.blockedBy * 4)
-    else if (r.goal && field !== cache.players) front = takeSlot(m, r.goal.id * 4 + 1)
-    else if (r.goal) front = takeSlot(m, r.goal.id * 4 + 2)
-    if (m.cooldown > 0 || !front) continue
-    if (r.blockedBy >= 0) {
-      damageBarricade(game, r.blockedBy, damage)
-      m.cooldown = cooldown
-    } else if (r.goal && field !== cache.players) {
-      damageStructure(game, r.goal.id, damage)
-      m.cooldown = cooldown
-    } else if (r.goal && state.players[r.goal.id]?.alive) {
-      // 캐릭터 가까운 길에 닿았다: 캐릭터가 길 밖에 있어도 때린다 (길 밖에 숨어 버티지 못하게)
-      damageUnit(game, { kind: 'player', i: r.goal.id }, damage)
-      m.cooldown = cooldown
+    if (k >= INF) continue
+    const speed = (boss ? boss.speed : SIM.monster.speed) * DT
+    // 목표 칸 안: 캐릭터에게 곧장 가거나, 건물을 때린다
+    if (k === 0 && !mask[c] && bar[c] < 0) {
+      if (field === cache.players) {
+        const p = state.players[field.goal[c]]
+        if (p) stepToward(game, m, p.x, p.y, speed)
+      } else if (m.cooldown <= 0 && field.goal[c] >= 0) {
+        damageStructure(game, field.goal[c], damage)
+        m.cooldown = cooldown
+      }
+      continue
     }
+    const nc = downhill(nav, field, mask, bar, c, field === cache.base)
+    if (nc < 0) continue
+    // 다 막혀 바리게이트로 가는 길: 바리게이트에 닿으면 때린다
+    if (bar[nc] >= 0) {
+      const b = state.barricades[bar[nc]]
+      if (distToSeg(m.x, m.y, b.x1, b.y1, b.x2, b.y2) <= SIM.monster.hitRange) {
+        if (m.cooldown <= 0) {
+          damageBarricade(game, bar[nc], damage)
+          m.cooldown = cooldown
+        }
+        continue
+      }
+    }
+    cellCenter(nav, nc, scratch)
+    stepToward(game, m, scratch.x, scratch.y, speed)
+  }
+  // 여러 번 밀어 겹침을 푼다 (앞이 막혀 뒤에서 미는 몬스터도 겹치지 않게)
+  for (let k = 0; k < SEPARATE_PASSES; k++) separate(game)
+}
+const SEPARATE_PASSES = 3
+
+/** 이번 틱 몬스터 자리 (칸 → 몬스터 번호들). 걸을 때 앞 몬스터에 파고들지 않게 본다 */
+let buckets = new Map<number, number[]>()
+function crowdBuckets(game: Game) {
+  const nav = game.world.nav
+  buckets = new Map()
+  game.state.monsters.forEach((m, i) => {
+    const c = cellOf(nav, m.x, m.y)
+    let list = buckets.get(c)
+    if (!list) buckets.set(c, (list = []))
+    list.push(i)
+  })
+}
+
+/** (x, y)가 다른 몬스터와 spacing보다 가까워지면서 더 다가가는 자리인가 */
+function bumps(game: Game, self: MonsterState, x: number, y: number): boolean {
+  const nav = game.world.nav
+  const ms = game.state.monsters
+  const sp2 = SIM.monster.spacing * SIM.monster.spacing
+  const c = cellOf(nav, x, y)
+  const j0 = Math.floor(c / nav.n)
+  const i0 = c - j0 * nav.n
+  for (let dj = -1; dj <= 1; dj++)
+    for (let di = -1; di <= 1; di++) {
+      const list = buckets.get((j0 + dj) * nav.n + (i0 + di))
+      if (!list) continue
+      for (const k of list) {
+        const o = ms[k]
+        if (o === self || o.hp <= 0) continue
+        const dNew = dist2(x, y, o.x, o.y)
+        if (dNew < sp2 && dNew < dist2(self.x, self.y, o.x, o.y)) return true
+      }
+    }
+  return false
+}
+
+/** 몬스터 한 걸음 (몬스터가 못 가는 칸·바리게이트 칸, 앞 몬스터 쪽으로는 안 간다. 막히면 옆으로 비켜 본다) */
+function stepToward(game: Game, m: MonsterState, tx: number, ty: number, dist: number) {
+  const dx = tx - m.x
+  const dy = ty - m.y
+  const d = Math.sqrt(dx * dx + dy * dy)
+  if (d < 1e-9) return
+  const s = d < dist ? d : dist
+  const ux = (dx / d) * s
+  const uy = (dy / d) * s
+  const mask = game.world.nav.monsterMask
+  // 곧장, 비스듬히 오른쪽·왼쪽, 옆으로 (앞이 막히면 옆으로 퍼진다)
+  const tries = [
+    [ux, uy],
+    [(ux + uy) * 0.7, (uy - ux) * 0.7],
+    [(ux - uy) * 0.7, (uy + ux) * 0.7],
+    [uy, -ux],
+    [-uy, ux],
+  ]
+  for (const [ax, ay] of tries) {
+    if (bumps(game, m, m.x + ax, m.y + ay)) continue
+    if (moveOnGrid(game, m, m.x + ax, m.y + ay, mask)) return
   }
 }
 
-function bossShoot(game: Game, m: MonsterState, mx: number, my: number, range: number, unitXY: number[], unitRef: Array<{ kind: 'player' | 'troop'; i: number }>): boolean {
+/** 몬스터끼리 spacing보다 가까우면 서로 밀어낸다 (정해진 순서로 한 번) */
+function separate(game: Game) {
+  const { state, world } = game
+  const nav = world.nav
+  const ms = state.monsters
+  const sp = SIM.monster.spacing
+  const buckets = new Map<number, number[]>()
+  for (let i = 0; i < ms.length; i++) {
+    if (ms[i].hp <= 0) continue
+    const c = cellOf(nav, ms[i].x, ms[i].y)
+    let list = buckets.get(c)
+    if (!list) buckets.set(c, (list = []))
+    list.push(i)
+  }
+  const mask = nav.monsterMask
+  for (let i = 0; i < ms.length; i++) {
+    const a = ms[i]
+    if (a.hp <= 0) continue
+    const c = cellOf(nav, a.x, a.y)
+    const j0 = Math.floor(c / nav.n)
+    const i0 = c - j0 * nav.n
+    for (let dj = -1; dj <= 1; dj++)
+      for (let di = -1; di <= 1; di++) {
+        const list = buckets.get((j0 + dj) * nav.n + (i0 + di))
+        if (!list) continue
+        for (const k of list) {
+          if (k <= i) continue
+          const b = ms[k]
+          let dx = b.x - a.x
+          let dy = b.y - a.y
+          let d2 = dx * dx + dy * dy
+          if (d2 >= sp * sp) continue
+          if (d2 < 1e-8) {
+            // 같은 자리: 번호로 정한 방향으로
+            dx = (k & 1) === 0 ? 0.01 : -0.01
+            dy = (k & 2) === 0 ? 0.01 : -0.01
+            d2 = dx * dx + dy * dy
+          }
+          const d = Math.sqrt(d2)
+          const push = (sp - d) / 2
+          const ux = (dx / d) * push
+          const uy = (dy / d) * push
+          // 한쪽이 벽·바리게이트에 막히면 다른 쪽이 다 비킨다
+          const aMoved = moveOnGrid(game, a, a.x - ux, a.y - uy, mask)
+          const bMoved = moveOnGrid(game, b, b.x + ux * (aMoved ? 1 : 2), b.y + uy * (aMoved ? 1 : 2), mask)
+          if (!bMoved && aMoved) moveOnGrid(game, a, a.x - ux, a.y - uy, mask)
+        }
+      }
+  }
+}
+
+function bossShoot(game: Game, m: MonsterState, range: number, unitXY: number[], unitRef: Array<{ kind: 'player' | 'troop'; i: number }>): boolean {
   const { state, world } = game
   const r2 = range * range
   let best = r2
   let target: (() => void) | null = null
   const boss = SIM.bosses[m.boss]
   for (let k = 0; k < unitRef.length; k++) {
-    const d = dist2(mx, my, unitXY[k * 2], unitXY[k * 2 + 1])
+    const d = dist2(m.x, m.y, unitXY[k * 2], unitXY[k * 2 + 1])
     if (d <= best) {
       best = d
       const ref = unitRef[k]
@@ -783,15 +1014,15 @@ function bossShoot(game: Game, m: MonsterState, mx: number, my: number, range: n
   }
   state.stores.forEach((s, i) => {
     if (s.owner < 0) return
-    const d = dist2(mx, my, world.stores[i].x, world.stores[i].y)
+    const d = dist2(m.x, m.y, world.stores[i].x, world.stores[i].y)
     if (d <= best) {
       best = d
       target = () => damageStructure(game, i, boss.damage)
     }
   })
   state.buildings.forEach((b, i) => {
-    if (b.kind === 0) return
-    const d = dist2(mx, my, world.buildings[i].x, world.buildings[i].y)
+    if (b.kind !== 1 && b.kind !== 2) return
+    const d = dist2(m.x, m.y, world.buildings[i].x, world.buildings[i].y)
     if (d <= best) {
       best = d
       target = () => damageStructure(game, 100000 + i, boss.damage)
@@ -799,7 +1030,8 @@ function bossShoot(game: Game, m: MonsterState, mx: number, my: number, range: n
   })
   state.barricades.forEach((b, i) => {
     if (!b.alive) return
-    const d = dist2(mx, my, b.x, b.y)
+    const ds = distToSeg(m.x, m.y, b.x1, b.y1, b.x2, b.y2)
+    const d = ds * ds
     if (d <= best) {
       best = d
       target = () => damageBarricade(game, i, boss.damage)
@@ -835,13 +1067,15 @@ function damageStructure(game: Game, id: number, damage: number) {
   const { state } = game
   if (id >= 100000) {
     const b = state.buildings[id - 100000]
-    if (b.kind === 0) return
+    if (b.kind !== 1 && b.kind !== 2) return
     b.hp -= damage
     if (b.hp <= 0) {
-      b.kind = 0
+      // 무너진 건물에는 다시 짓지 못한다
+      b.kind = 3
       b.owner = -1
       b.hp = 0
       b.queue = 0
+      b.rally = null
       game.cache.dirty = true
     }
     return
@@ -863,6 +1097,7 @@ function damageBarricade(game: Game, i: number, damage: number) {
   const b = game.state.barricades[i]
   if (!b.alive) return
   b.hp -= damage
+  b.calm = 0
   if (b.hp <= 0) {
     b.alive = false
     b.hp = 0
@@ -873,12 +1108,11 @@ function damageBarricade(game: Game, i: number, damage: number) {
 /** 타워 사격, 병영 생산, 바리게이트 자동 회복 */
 function structuresAct(game: Game) {
   const { state, world } = game
-  const xy = monsterXY(game)
   state.buildings.forEach((b, i) => {
     if (b.kind === 1) {
       b.cooldown -= DT
       if (b.cooldown > 0) return
-      const t = nearestMonster(state, xy, world.buildings[i].x, world.buildings[i].y, SIM.tower.range)
+      const t = nearestMonster(state, world.buildings[i].x, world.buildings[i].y, SIM.tower.range)
       if (t >= 0) {
         hitMonster(game, t, SIM.tower.damage, b.owner)
         b.cooldown = SIM.tower.cooldown
@@ -887,22 +1121,25 @@ function structuresAct(game: Game) {
       b.produce -= DT
       if (b.produce <= 0) {
         b.queue--
-        state.troops.push(newTroop(b.owner, world.buildings[i].access, i))
+        state.troops.push(newTroop(b.owner, buildingDoor(world, i), i))
         b.produce = b.queue > 0 ? SIM.troop.buildSeconds : 0
       }
     }
   })
   for (const b of state.barricades) {
-    if (b.alive && b.hp < b.maxHp) b.hp = Math.min(b.maxHp, b.hp + b.maxHp * SIM.barricade.regenPerSecond * DT)
+    if (!b.alive) continue
+    b.calm += DT
+    if (b.hp < b.maxHp && b.calm >= SIM.barricade.regenDelay) b.hp = Math.min(b.maxHp, b.hp + b.maxHp * SIM.barricade.regenPerSecond * DT)
   }
 }
 
-function nearestMonster(state: GameState, xy: Float64Array, x: number, y: number, range: number): number {
+function nearestMonster(state: GameState, x: number, y: number, range: number): number {
   let best = range * range
   let hit = -1
   for (let k = 0; k < state.monsters.length; k++) {
-    if (state.monsters[k].hp <= 0) continue
-    const d = dist2(x, y, xy[k * 2], xy[k * 2 + 1])
+    const m = state.monsters[k]
+    if (m.hp <= 0) continue
+    const d = dist2(x, y, m.x, m.y)
     if (d <= best) {
       best = d
       hit = k
@@ -923,13 +1160,11 @@ function hitMonster(game: Game, k: number, damage: number, owner: number) {
 
 /** 병력: 사거리 안 몬스터를 쏘고, 없으면 모이는 곳으로 */
 function troopsAct(game: Game) {
-  const { state, world } = game
-  const xy = monsterXY(game)
+  const { state } = game
   for (const t of state.troops) {
     if (t.hp <= 0) continue
     t.cooldown -= DT
-    posXY(world, t.pos.e, t.pos.o, scratch)
-    const k = nearestMonster(state, xy, scratch.x, scratch.y, SIM.troop.range)
+    const k = nearestMonster(state, t.x, t.y, SIM.troop.range)
     if (k >= 0) {
       if (t.cooldown <= 0) {
         hitMonster(game, k, SIM.troop.damage, t.owner)
@@ -938,16 +1173,16 @@ function troopsAct(game: Game) {
       continue
     }
     const home = troopHome(game, t)
-    if (home) stepOnField(world, walkField(game, home), game.cache.cuts, t.pos, SIM.troop.speed * DT)
+    if (home && dist2(t.x, t.y, home.x, home.y) > 1) walkStep(game, t, home, SIM.troop.speed * DT)
   }
 }
 
 /** 병력이 모이는 곳: 병영의 rally, 본진 무료 병력은 본진 앞 */
-function troopHome(game: Game, t: TroopState): Pos | null {
+function troopHome(game: Game, t: TroopState): Point | null {
   const { state, world } = game
-  if (t.home >= 0) return state.buildings[t.home].rally ?? world.buildings[t.home].access
+  if (t.home >= 0) return state.buildings[t.home].rally ?? buildingDoor(world, t.home)
   const store = -1 - t.home
-  return world.stores[store]?.access ?? null
+  return world.stores[store] ? storeDoor(world, store) : null
 }
 
 /** 쓰러진 몬스터·병력 치우기 (순서를 지키며) */

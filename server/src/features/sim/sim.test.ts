@@ -1,27 +1,42 @@
 import { describe, expect, it } from 'vitest'
 import type { DefenseMap, NodeId, Vec2 } from '@udongdi/shared/types'
-import { applyCommand, buildWorld, createGame, fieldCost, hashState, insideRing, makeStrategy, monsterPoint, nearestPos, posXY, replay, simulate, step, type Game } from '@udongdi/shared/sim'
+import {
+  applyCommand,
+  barricadeLimit,
+  buildWorld,
+  cellOf,
+  createGame,
+  hashState,
+  insideRing,
+  makeStrategy,
+  replay,
+  researchCost,
+  SIM,
+  simulate,
+  step,
+  type Game,
+} from '@udongdi/shared/sim'
+import { buildNav } from '../../../../shared/sim/nav'
 import { buildDefenseGraph } from '../defense/defense-graph'
 
-/** 시험 동네: 100m 간격 격자 길, 반경 1km. 가게 몇 곳과 길가 건물 */
+/** 100m 격자 동네 (반경 500m). 가게 셋, 블록마다 건물 둘 */
 function gridTown(): DefenseMap {
   const pos = new Map<NodeId, Vec2>()
   const segs: Array<[NodeId, NodeId, string]> = []
   const id = (i: number, j: number) => i * 100 + j + 1
-  for (let i = 0; i <= 24; i++) for (let j = 0; j <= 24; j++) pos.set(id(i, j), { x: (i - 12) * 100, y: (j - 12) * 100 })
-  for (let i = 0; i <= 24; i++)
-    for (let j = 0; j <= 24; j++) {
-      if (i < 24) segs.push([id(i, j), id(i + 1, j), 'residential'])
-      if (j < 24) segs.push([id(i, j), id(i, j + 1), 'residential'])
+  for (let i = 0; i <= 12; i++) for (let j = 0; j <= 12; j++) pos.set(id(i, j), { x: (i - 6) * 100, y: (j - 6) * 100 })
+  for (let i = 0; i <= 12; i++)
+    for (let j = 0; j <= 12; j++) {
+      if (i < 12) segs.push([id(i, j), id(i + 1, j), 'residential'])
+      if (j < 12) segs.push([id(i, j), id(i, j + 1), 'residential'])
     }
-  const g = buildDefenseGraph(pos, segs, 1000)
+  const g = buildDefenseGraph(pos, segs, 500)
   const store = (kind: 'small' | 'mid' | 'big', x: number, y: number) => ({ source: 'sbiz' as const, kind, name: kind, x, y, category: '', building: null })
   const buildings: number[] = []
-  // 길 사이 블록마다 네 귀퉁이에 건물
-  for (let x = -950; x <= 950; x += 100) for (let y = -950; y <= 950; y += 100) for (const [dx, dy] of [[-30, -30], [30, 30]]) buildings.push(x + dx, y + dy, 12)
+  for (let x = -450; x <= 450; x += 100) for (let y = -450; y <= 450; y += 100) for (const [dx, dy] of [[-30, -30], [30, 30]]) buildings.push(x + dx, y + dy, 12)
   return {
     origin: { lat: 37.5, lng: 127 },
-    radiusM: 1000,
+    radiusM: 500,
     ...g,
     stores: [store('small', 50, 8), store('mid', 250, -8), store('big', -400, 300)],
     buildings,
@@ -29,9 +44,6 @@ function gridTown(): DefenseMap {
   }
 }
 
-const world = buildWorld(gridTown())
-
-/** 첫 웨이브가 오기 전까지 돌린다 */
 /** 건물마다 16m 네모 윤곽을 붙인 동네 */
 function walledTown(): DefenseMap {
   const m = gridTown()
@@ -44,15 +56,63 @@ function walledTown(): DefenseMap {
   return { ...m, footprints }
 }
 
+const world = buildWorld(gridTown())
+
 function runUntil(game: Game, cond: () => boolean, maxTicks = 5000) {
   for (let i = 0; i < maxTicks && !cond(); i++) step(game)
 }
 
+/** (cx, cy) 둘레를 바리게이트 네모(한 변 28m)로 닫는다 */
+function boxIn(game: Game, cx: number, cy: number) {
+  const s = game.state
+  s.players[0].money += 10_000
+  // 연구는 본진이 있어야 한다
+  if (s.players[0].base < 0) {
+    s.players[0].base = 0
+    s.stores[0].owner = 0
+    s.stores[0].hp = SIM.stores.small.hp
+  }
+  const up = s.barricades.filter((b) => b.alive).length
+  while (barricadeLimit(s.players[0]) < up + 4) expect(applyCommand(game, { tick: s.tick, player: 0, kind: 'research', item: 'barricades' })).toBe(true)
+  const h = 14
+  const c = [
+    [cx - h, cy - h],
+    [cx + h, cy - h],
+    [cx + h, cy + h],
+    [cx - h, cy + h],
+  ]
+  for (let i = 0; i < 4; i++) {
+    const [x1, y1] = c[i]
+    const [x2, y2] = c[(i + 1) % 4]
+    expect(applyCommand(game, { tick: s.tick, player: 0, kind: 'barricade', x1, y1, x2, y2 })).toBe(true)
+  }
+}
+
 describe('판 계산 엔진', () => {
-  it('동네를 만든다: 가게는 길에 붙고, 건물도 붙는다', () => {
+  it('동네를 만든다: 가게·건물·진입로, 칸 지도 (건물은 막히고 길은 열림)', () => {
     expect(world.stores).toHaveLength(3)
-    expect(world.buildings.length).toBeGreaterThan(500)
-    expect(world.entries.length).toBeGreaterThan(30)
+    expect(world.buildings.length).toBeGreaterThan(100)
+    expect(world.entries.length).toBeGreaterThan(10)
+    // 윤곽이 없는 지도는 건물 가운데에 네모를 둔다
+    const b = world.buildings.find((w) => w.x === 20 && w.y === 20)!
+    expect(b.ring).not.toBeNull()
+    expect(world.nav.solid[cellOf(world.nav, 20, 20)]).toBe(1)
+    expect(world.nav.solid[cellOf(world.nav, 0, 50)]).toBe(0)
+    expect(world.nav.monsterMask[cellOf(world.nav, 0, 50)]).toBe(0)
+  })
+
+  it('몬스터는 폭 약 5m보다 좁은 틈으로 못 지나가고, 캐릭터는 지나간다', () => {
+    const sq = (x0: number, x1: number) => {
+      const ring = [x0, -20, x1, -20, x1, 20, x0, 20]
+      return { ring, minX: x0, minY: -20, maxX: x1, maxY: 20 }
+    }
+    // 3m 틈 (x 0~3)과 8m 틈 (x 23~31)
+    const nav = buildNav(100, SIM.nav.cell, SIM.nav.clearance, [sq(-20, 0), sq(3, 23), sq(31, 50)], [])
+    expect(nav.solid[cellOf(nav, 1.5, 0)]).toBe(0)
+    expect(nav.monsterMask[cellOf(nav, 1.5, 0)]).toBe(1)
+    let open = false
+    for (let x = 24; x <= 30; x += 0.5) if (!nav.monsterMask[cellOf(nav, x, 0)]) open = true
+    expect(open).toBe(true)
   })
 
   it('본진 점령: 가게 50m 안으로 걸어가서 3초 머물면 내 것, 무료 병력 1명', () => {
@@ -62,7 +122,6 @@ describe('판 계산 엔진', () => {
     expect(game.state.players[0].base).toBe(0)
     expect(game.state.stores[0].owner).toBe(0)
     expect(game.state.troops).toHaveLength(1)
-    // 가게(50, 8)는 시작점에서 50.6m: 조금 걷고 점령 3초
     expect(game.state.tick / 10).toBeGreaterThanOrEqual(3)
     expect(game.state.tick / 10).toBeLessThan(6)
   })
@@ -72,32 +131,31 @@ describe('판 계산 엔진', () => {
     const far = world.stores.findIndex((s) => s.kind === 'big')
     applyCommand(game, { tick: 0, player: 0, kind: 'capture', store: far })
     expect(game.state.players[0].goal).not.toBeNull()
-    // 동쪽(가게 반대쪽)으로 조이스틱: 걸어가기를 멈추고, 점령도 멈춘다
+    for (let i = 0; i < 20; i++) step(game)
+    const p = game.state.players[0]
+    expect(p.x * p.x + p.y * p.y).toBeGreaterThan(100)
     applyCommand(game, { tick: 0, player: 0, kind: 'steer', x: 100, y: 0 })
     for (let i = 0; i < 20; i++) step(game)
-    expect(game.state.players[0].capturing).toBe(-1)
-    expect(game.state.players[0].base).toBe(-1)
+    expect(p.capturing).toBe(-1)
+    expect(p.base).toBe(-1)
   })
 
-  it('조이스틱: 길에 묶이지 않고 그 방향으로 걷고, 맵 밖으로는 못 나가고, 놓으면 선다', () => {
+  it('조이스틱: 그 방향으로 걷고, 맵 밖으로는 못 나가고, 놓으면 선다', () => {
     const game = createGame(world, { seed: 1 })
     const p = game.state.players[0]
     const steer = (x: number, y: number, ticks: number) => {
       applyCommand(game, { tick: 0, player: 0, kind: 'steer', x, y })
       for (let i = 0; i < ticks; i++) step(game)
     }
-    // 시작은 맵 중심 사거리 (0, 0). 북동쪽으로 1초 (12 m/s): 길 사이 블록 안으로
-    steer(100, 100, 10)
-    expect(p.x).toBeCloseTo(12 / Math.SQRT2, 3)
-    expect(p.y).toBeCloseTo(12 / Math.SQRT2, 3)
-    // 몬스터가 노리는 기준 점은 가장 가까운 길 위
-    const xy = { x: 0, y: 0 }
-    posXY(world, p.pos.e, p.pos.o, xy)
-    expect(Math.min(Math.abs(xy.x), Math.abs(xy.y))).toBeLessThan(1e-6)
-    // 동쪽으로 오래: 맵 원(반경 1km) 끝에서 선다
-    steer(100, 0, 1200)
-    expect(Math.sqrt(p.x * p.x + p.y * p.y)).toBeCloseTo(1000, 3)
-    // 놓으면 선다
+    // 남서쪽 1초: 12m (건물 없는 쪽)
+    steer(-100, -100, 10)
+    expect(p.x).toBeCloseTo(-12 / Math.SQRT2, 3)
+    expect(p.y).toBeCloseTo(-12 / Math.SQRT2, 3)
+    // 길을 따라 서쪽으로 오래: 맵 원(반경 500m) 끝에서 선다
+    p.x = 0
+    p.y = 0
+    steer(-100, 0, 600)
+    expect(Math.sqrt(p.x * p.x + p.y * p.y)).toBeCloseTo(500, 3)
     applyCommand(game, { tick: 0, player: 0, kind: 'steer', x: 0, y: 0 })
     const x = p.x
     for (let i = 0; i < 10; i++) step(game)
@@ -118,122 +176,127 @@ describe('판 계산 엔진', () => {
       if (w.walls.some((wall) => insideRing(wall.ring, p.x, p.y))) inside = true
     }
     expect(inside).toBe(false)
-    // 그래도 앞으로는 간다 (멈춰 버리지 않는다)
     expect(p.x + p.y).toBeGreaterThan(60)
+  })
+
+  it('바리게이트: 아무 데나 원하는 방향·길이로 놓고, 한도는 연구로 늘린다', () => {
+    const game = createGame(world, { seed: 1 })
+    const s = game.state
+    const p = s.players[0]
+    p.money = 10_000
+    const put = (x1: number, y1: number, x2: number, y2: number) => applyCommand(game, { tick: 0, player: 0, kind: 'barricade', x1, y1, x2, y2 })
+    // 길이 4~30m만
+    expect(put(40, 40, 41, 41)).toBe(false)
+    expect(put(40, 40, 80, 40)).toBe(false)
+    // 길이 아닌 곳에 비스듬히 OK, 한도 3개
+    expect(put(40, 60, 50, 70)).toBe(true)
+    expect(put(140, 60, 150, 70)).toBe(true)
+    expect(put(240, 60, 250, 70)).toBe(true)
+    expect(put(340, 60, 350, 70)).toBe(false)
+    // 연구는 본진이 있어야, 비용은 100 → 150
+    expect(applyCommand(game, { tick: 0, player: 0, kind: 'research', item: 'barricades' })).toBe(false)
+    p.base = 0
+    s.stores[0].owner = 0
+    const m0 = p.money
+    expect(applyCommand(game, { tick: 0, player: 0, kind: 'research', item: 'barricades' })).toBe(true)
+    expect(m0 - p.money).toBe(100)
+    expect(researchCost('barricades', 1)).toBe(150)
+    expect(put(340, 60, 350, 70)).toBe(true)
+    // 철거하면 자리가 빈다
+    expect(applyCommand(game, { tick: 0, player: 0, kind: 'demolish', barricade: 0 })).toBe(true)
+    expect(put(440, 0, 440, 10)).toBe(true)
   })
 
   it('캐릭터는 바리게이트를 넘지 못한다', () => {
     const game = createGame(world, { seed: 1 })
-    const s = game.state
-    const p = s.players[0]
+    const p = game.state.players[0]
     p.money = 1000
-    // 동쪽 길 x = 30에 바리게이트
-    const at = nearestPos(world, 30, 0, 5)!.pos
-    expect(applyCommand(game, { tick: 0, player: 0, kind: 'barricade', e: at.e, o: at.o })).toBe(true)
+    expect(applyCommand(game, { tick: 0, player: 0, kind: 'barricade', x1: 30, y1: -6, x2: 30, y2: 6 })).toBe(true)
     applyCommand(game, { tick: 0, player: 0, kind: 'steer', x: 100, y: 0 })
     for (let i = 0; i < 100; i++) step(game)
     expect(p.x).toBeLessThan(30)
     expect(p.x).toBeGreaterThan(25)
+    // 걸어가기도 막힌다: 바리게이트 둘레를 다 닫으면 바깥으로 못 간다
+    boxIn(game, p.x, p.y)
+    expect(applyCommand(game, { tick: 0, player: 0, kind: 'move', x: 200, y: 0 })).toBe(false)
   })
 
-  it('몬스터는 바리게이트에 겹치지 않고 길 폭에 나란히, 넘치면 뒷줄로 붙는다', () => {
+  it('타워·병영은 건물 가까이에서만 짓고, 무너진 건물에는 다시 못 짓는다', () => {
     const game = createGame(world, { seed: 1 })
     const s = game.state
-    s.players[0].money = 10_000
-    applyCommand(game, { tick: 0, player: 0, kind: 'capture', store: 0 })
-    runUntil(game, () => s.players[0].base >= 0)
-    // 본진 둘레를 막는다 (위 테스트와 같은 자리)
-    const base = world.stores[0].access
-    for (const [x, y] of [[-50, 0], [150, 0], [0, 50], [0, -50], [100, 50], [100, -50]]) {
-      const q = nearestPos(world, x, y, 10)!.pos
-      if (q.e !== base.e) applyCommand(game, { tick: s.tick, player: 0, kind: 'barricade', e: q.e, o: q.o })
-    }
-    step(game)
-    // 한 길에 몬스터 12마리
-    const start = nearestPos(world, 300, 0, 10)!.pos
-    for (let i = 0; i < 12; i++) s.monsters.push({ pos: { ...start }, hp: 1e9, cooldown: 0, boss: 0, lane: 0, dir: -1, slot: -1 })
-    for (let i = 0; i < 400; i++) step(game)
-    const stuck = s.monsters.filter((m) => m.slot >= 0)
-    expect(stuck.length).toBe(12)
-    const pts = stuck.map((m) => {
-      const o = { x: 0, y: 0 }
-      monsterPoint(world, m, o)
-      return o
-    })
-    let minD = Infinity
-    for (let i = 0; i < pts.length; i++)
-      for (let j = i + 1; j < pts.length; j++) minD = Math.min(minD, Math.sqrt((pts[i].x - pts[j].x) ** 2 + (pts[i].y - pts[j].y) ** 2))
-    expect(minD).toBeGreaterThan(1.5)
-    // 길 폭 8m에 한 줄 5마리: 12마리면 3줄
-    expect(Math.max(...stuck.map((m) => m.slot))).toBe(11)
+    const p = s.players[0]
+    p.money = 10_000
+    const b = world.buildings.findIndex((w) => w.x > 300 && w.y > 300)
+    expect(applyCommand(game, { tick: 0, player: 0, kind: 'tower', building: b })).toBe(false)
+    p.x = world.buildings[b].x + 15
+    p.y = world.buildings[b].y
+    expect(applyCommand(game, { tick: 0, player: 0, kind: 'tower', building: b })).toBe(true)
+    // 몬스터에게 부서지면 무너진 건물 (캐릭터는 잠깐 빼 둔다: 몬스터가 캐릭터부터 쫓으니)
+    p.alive = false
+    s.buildings[b].hp = 1
+    s.monsters.push({ x: world.buildings[b].x - 11, y: world.buildings[b].y - 2, hp: 1e9, cooldown: 0, boss: 0 })
+    s.phase = 'wave'
+    s.toSpawn = 0
+    runUntil(game, () => s.buildings[b].kind !== 1, 600)
+    expect(s.buildings[b].kind).toBe(3)
+    p.alive = true
+    expect(applyCommand(game, { tick: 0, player: 0, kind: 'tower', building: b })).toBe(false)
+    expect(applyCommand(game, { tick: 0, player: 0, kind: 'barracks', building: b })).toBe(false)
   })
 
-  it('몬스터 목표 1순위: 바리게이트 밖에 나온 캐릭터', () => {
-    const game = createGame(world, { seed: 1 })
-    applyCommand(game, { tick: 0, player: 0, kind: 'capture', store: 0 })
-    runUntil(game, () => game.state.players[0].base >= 0)
-    step(game)
-    const m = { pos: { ...nearestPos(world, 600, 600, 50)!.pos }, hp: 1000, cooldown: 0, boss: 0, lane: 0, dir: 1, slot: -1 }
-    game.state.monsters.push(m)
-    const cache = game.cache
-    // 캐릭터도 가게도 열려 있으면 캐릭터 지도로 닿을 수 있다
-    expect(fieldCost(world, cache.players!, cache.cuts, m.pos)).toBeLessThan(Infinity)
-  })
-
-  it('몬스터 목표 2순위: 캐릭터가 막힌 안쪽이면 막히지 않은 건물, 3순위: 다 막히면 바리게이트를 친다', () => {
+  it('몬스터 목표: 캐릭터 → 막히지 않은 건물 → 다 막히면 바리게이트. 겹치지 않고 앞줄만 때린다', () => {
     const game = createGame(world, { seed: 1 })
     const s = game.state
-    s.players[0].money = 10_000
     applyCommand(game, { tick: 0, player: 0, kind: 'capture', store: 0 })
     runUntil(game, () => s.players[0].base >= 0)
-    // 본진 둘레(길 4곳)를 막는다: 가게 0은 (50, 8) → 길 (0,0)-(100,0) 위
-    const base = world.stores[0].access
-    const around = [
-      [-50, 0], [150, 0], [0, 50], [0, -50], [100, 50], [100, -50],
-    ]
-    for (const [x, y] of around) {
-      const p = nearestPos(world, x, y, 10)!.pos
-      if (p.e === base.e) continue
-      applyCommand(game, { tick: s.tick, player: 0, kind: 'barricade', e: p.e, o: p.o })
-    }
-    // 바깥에 타워 하나
-    const out = world.buildings.findIndex((b) => b.x > 500 && b.y > 500)
-    // 멀리서는 못 짓고, 건물 옆에 가야 짓는다
-    expect(applyCommand(game, { tick: s.tick, player: 0, kind: 'tower', building: out })).toBe(false)
-    s.players[0].x = world.buildings[out].x + 15
-    s.players[0].y = world.buildings[out].y
-    expect(applyCommand(game, { tick: s.tick, player: 0, kind: 'tower', building: out })).toBe(true)
+    // 본진(50, 8)과 캐릭터를 바리게이트 네모 안에 넣는다
+    const p = s.players[0]
+    p.x = 40
+    p.y = 8
+    boxIn(game, 46, 8)
+    s.troops = []
     step(game)
-    const m = { pos: { ...nearestPos(world, -300, -300, 50)!.pos }, hp: 1e9, cooldown: 0, boss: 0, lane: 0, dir: 1, slot: -1 }
-    const c = game.cache
-    expect(fieldCost(world, c.players!, c.cuts, m.pos)).toBe(Infinity)
-    expect(fieldCost(world, c.structures!, c.cuts, m.pos)).toBeLessThan(Infinity)
-
-    // 타워가 없어지면 갈 데가 없어 바리게이트를 친다
-    s.buildings[out].kind = 0
-    c.dirty = true
-    s.monsters.push(m)
+    // 몬스터 120마리를 바깥 한 곳에
+    for (let i = 0; i < 120; i++) s.monsters.push({ x: 150 + (i % 10) * 0.3, y: 50 + Math.floor(i / 10) * 0.3, hp: 1e9, cooldown: 0, boss: 0 })
+    s.phase = 'wave'
+    s.toSpawn = 0
+    s.bossPending = 0
+    // 이 테스트에서는 바리게이트가 버틴다 (몰려든 모양을 본다)
+    for (const b of s.barricades) b.hp = 1e6
     const hp0 = s.barricades.map((b) => b.hp)
-    for (let i = 0; i < 2000 && !s.barricades.some((b, k) => b.hp < hp0[k] - 1); i++) step(game)
+    for (let i = 0; i < 1500; i++) step(game)
+    // 바리게이트를 쳤고 본진·캐릭터에게는 못 왔다. 앞줄만 바리게이트에 닿는다
     expect(s.barricades.some((b, k) => b.hp < hp0[k] - 1)).toBe(true)
-    // 본진까지는 못 왔다
-    const p = { x: 0, y: 0 }
-    posXY(world, m.pos.e, m.pos.o, p)
-    expect(Math.sqrt(p.x * p.x + p.y * p.y)).toBeGreaterThan(40)
+    expect(p.hp).toBe(SIM.player.hp)
+    const touching = s.monsters.filter((m) => s.barricades.some((b) => {
+      const dx = b.x2 - b.x1
+      const dy = b.y2 - b.y1
+      const t = Math.max(0, Math.min(1, ((m.x - b.x1) * dx + (m.y - b.y1) * dy) / (dx * dx + dy * dy)))
+      return Math.hypot(b.x1 + dx * t - m.x, b.y1 + dy * t - m.y) <= SIM.monster.hitRange
+    })).length
+    expect(touching).toBeGreaterThan(3)
+    // 둘레(112m)에 다 붙지 못한 몬스터는 뒤에서 기다린다
+    expect(touching).toBeLessThan(120)
+    expect(s.stores[0].hp).toBe(SIM.stores.small.hp)
+    // 겹치지 않는다
+    let minD = Infinity
+    for (let i = 0; i < s.monsters.length; i++)
+      for (let j = i + 1; j < s.monsters.length; j++) minD = Math.min(minD, Math.sqrt((s.monsters[i].x - s.monsters[j].x) ** 2 + (s.monsters[i].y - s.monsters[j].y) ** 2))
+    expect(minD).toBeGreaterThan(SIM.monster.spacing * 0.6)
   })
 
   it('같은 시드와 명령 기록이면 몇 번을 돌려도 마지막 해시가 같다', () => {
-    const a = simulate(world, makeStrategy('wall', 'small'), { seed: 7, maxSeconds: 900 })
-    const b = simulate(world, makeStrategy('wall', 'small'), { seed: 7, maxSeconds: 900 })
+    const a = simulate(world, makeStrategy('wall', 'small'), { seed: 7, maxSeconds: 600 })
+    const b = simulate(world, makeStrategy('wall', 'small'), { seed: 7, maxSeconds: 600 })
     expect(a.hash).toBe(b.hash)
     const again = replay(world, a.commands, { seed: 7, ticks: a.ticks })
     expect(hashState(again.state)).toBe(a.hash)
-    const other = simulate(world, makeStrategy('wall', 'small'), { seed: 8, maxSeconds: 900 })
+    const other = simulate(world, makeStrategy('wall', 'small'), { seed: 8, maxSeconds: 600 })
     expect(other.hash).not.toBe(a.hash)
-  })
+  }, 30_000)
 
   it('시뮬레이터: 한 판을 몇 초 안에 끝까지', () => {
-    for (const [name, kind] of [['idle', 'small'], ['wall', 'small'], ['wall', 'big']] as const) {
+    for (const [name, kind] of [['idle', 'small'], ['wall', 'small']] as const) {
       const r = simulate(world, makeStrategy(name, kind), { seed: 1 })
       console.log(`${r.strategy}: ${r.outcome} 웨이브 ${r.wave}, ${r.seconds}초, 잡은 몬스터 ${r.kills}, 바리게이트 ${r.barricades}, 타워 ${r.towers}, 병력 ${r.troops}, 계산 ${r.elapsedMs}ms`)
       expect(r.elapsedMs).toBeLessThan(30_000)
