@@ -40,8 +40,8 @@ export async function fetchRegion(): Promise<MapRegion | null> {
 }
 
 /** 1단계 지도 검증: 맵 중심 반경 안의 막기용 도로 그래프와 가게 (카카오·OSM). 처음이면 서버가 몇 초 걸린다 */
-export async function fetchDefenseMap(at: LatLng): Promise<DefenseMap> {
-  const res = await fetch(`${API_BASE_URL}/map/defense?lat=${at.lat}&lng=${at.lng}`)
+export async function fetchDefenseMap(at: LatLng, opts: { kakao?: boolean } = {}): Promise<DefenseMap> {
+  const res = await fetch(`${API_BASE_URL}/map/defense?lat=${at.lat}&lng=${at.lng}${opts.kakao === false ? '&kakao=0' : ''}`)
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { error?: string } | null
     throw new Error(body?.error ?? `막기 그래프: HTTP ${res.status}`)

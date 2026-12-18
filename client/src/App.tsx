@@ -14,6 +14,8 @@ import { useMapTiles } from './store/mapTiles'
 import { PinPanel } from './ui/PinPanel'
 import { MapPanel } from './ui/MapPanel'
 import { VerifyPanel } from './ui/VerifyPanel'
+import { PlayPanel } from './ui/PlayPanel'
+import { usePlay } from './store/play'
 import { useDefense } from './store/defense'
 import { CenterPin } from './ui/CenterPin'
 import { Compass } from './ui/Compass'
@@ -33,6 +35,8 @@ const PICK_VIEW_DISTANCE_M = 350
 const MAP_CAMERA = { distance: 900, pitch: 0.95 }
 /** 지도 검증 화면: 반경 1km(DEFENSE_RADIUS_M) 원이 다 들어오게 위에서 내려다본다 */
 const VERIFY_CAMERA = { distance: 2700, pitch: 1.35 }
+/** 게임 중: 캐릭터를 따라가며 주변 길목이 보이게 */
+const PLAY_CAMERA = { distance: 600, pitch: 1.0 }
 
 /**
  * 우동디 0단계 화면 흐름: 로딩 → 메뉴 → 위치 고르기(가운데 핀·검색·지금 위치) → 고른 동네의 3D 지도
@@ -50,6 +54,7 @@ export default function App() {
   const inGame = booted && screen === 'game'
   const picking = inGame && status === 'pick'
   const verifying = inGame && status === 'verify'
+  const playing = inGame && status === 'play'
   const mapOrigin = useMapTiles((s) => s.origin)
 
   // 로딩 화면이 init(저장된 신원, 지도 영역, 소리)을 마치면 메뉴로
@@ -80,6 +85,9 @@ export default function App() {
     } else if (status === 'verify') {
       rig.distance = VERIFY_CAMERA.distance
       rig.pitch = VERIFY_CAMERA.pitch
+    } else if (status === 'play') {
+      rig.distance = PLAY_CAMERA.distance
+      rig.pitch = PLAY_CAMERA.pitch
     } else {
       rig.distance = PICK_VIEW_DISTANCE_M
     }
@@ -106,6 +114,12 @@ export default function App() {
   const verifyTap = (x: number, y: number) => {
     const p = pickGround(picker, x, y)
     if (p) useDefense.getState().tap(p.x, p.y)
+  }
+
+  /** 게임 중 탭: 지금 도구로 (이동·점령·바리게이트·타워·병영) */
+  const playTap = (x: number, y: number) => {
+    const p = pickGround(picker, x, y)
+    if (p) usePlay.getState().tapGround(p.x, p.y)
   }
 
   /** 가운데 핀의 "지금 위치": 지도 기준점을 휴대폰 위치로 옮긴다 */
@@ -137,7 +151,7 @@ export default function App() {
             <View style={styles.sceneWrap}>
               {/* 3D 지도는 게임 화면에서만 그린다. 메뉴에서는 멈춰 두고 메뉴가 덮는다 */}
               <RoadScene rig={rig} picker={picker} active={inGame} />
-              {inGame && <CameraGestures rig={rig} onLongPress={picking ? pickAt : undefined} onTap={verifying ? verifyTap : undefined} />}
+              {inGame && <CameraGestures rig={rig} onLongPress={picking ? pickAt : undefined} onTap={verifying ? verifyTap : playing ? playTap : undefined} />}
               {/* 카카오 택시처럼 지도 한가운데 고정 핀: 지도를 움직여 핀 아래를 맵 중심으로 */}
               {picking && !placeSheet && <CenterPin rig={rig} />}
               {picking && <PlaceSheet near={focusLatLng} onChosen={onPlaceChosen} />}
@@ -155,7 +169,7 @@ export default function App() {
               {booted && screen === 'menu' && <MainMenu />}
             </View>
 
-            {inGame && (picking ? <PinPanel onLocate={locateHere} /> : verifying ? <VerifyPanel /> : <MapPanel />)}
+            {inGame && (picking ? <PinPanel onLocate={locateHere} /> : verifying ? <VerifyPanel /> : playing ? <PlayPanel /> : <MapPanel />)}
             {inGame && mapLoading !== null && <MapLoading key={mapLoading} onDone={() => setMapLoading(null)} />}
           </View>
           {/* 로딩 화면은 자기 상태바를 쓴다. 메뉴는 밤 하늘 위라 흰 글자 */}

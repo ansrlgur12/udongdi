@@ -29,6 +29,11 @@ export function createCameraRig(): CameraRig {
   return { distance: 160, yaw: 0, pitch: 0.95, focus: new Vector3(), following: true, spin: 0, viewYaw: 0 }
 }
 
+/**
+ * rig.following일 때 카메라가 따라가는 곳 (월드 좌표). 평소엔 맵 중심(0), 게임 중에는 캐릭터 (PlayLayer가 써 넣는다)
+ */
+export const followTarget = new Vector3()
+
 export const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
 
 /**

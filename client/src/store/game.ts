@@ -5,6 +5,7 @@ import { loadIdentity } from '../lib/identity'
 import { currentLatLng } from '../lib/locate'
 import { useMapTiles } from './mapTiles'
 import { useDefense } from './defense'
+import { usePlay } from './play'
 
 /**
  * 화면 상태. 우동디 0단계 뼈대: 메뉴 → 위치 고르기 → 고른 동네의 3D 지도.
@@ -16,7 +17,7 @@ import { useDefense } from './defense'
 
 export type Screen = 'loading' | 'menu' | 'game'
 /** verify: 1단계 지도 검증 (개발용, 출시 전에 뺀다) */
-export type GameStatus = 'pick' | 'map' | 'verify'
+export type GameStatus = 'pick' | 'map' | 'verify' | 'play'
 
 /** 지도에서 고르거나 검색한 위치 */
 export interface Spot {
@@ -67,6 +68,9 @@ interface GameState {
   /** 1단계 지도 검증 화면을 연다/닫는다 (개발용) */
   openVerify: () => void
   closeVerify: () => void
+  /** 4단계: 고른 동네에서 판을 시작한다 / 그만하고 지도로 */
+  openPlay: () => void
+  closePlay: () => void
 }
 
 /** 위치를 고르기 전 지도 기준점 (서울시청) */
@@ -136,4 +140,14 @@ export const useGame = create<GameState>((set, get) => ({
   },
 
   closeVerify: () => set({ status: 'map' }),
+
+  openPlay() {
+    set({ status: 'play' })
+    void usePlay.getState().start(get().center.latLng)
+  },
+
+  closePlay() {
+    usePlay.getState().quit()
+    set({ status: 'map' })
+  },
 }))

@@ -1,6 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react'
 import { Canvas } from '@react-three/fiber/native'
-import { Vector3 } from 'three'
 import type { Point } from '@udongdi/shared/types'
 import { parseTileKey } from '@udongdi/shared/geo'
 import { useGame } from '../store/game'
@@ -19,7 +18,8 @@ import { FollowCamera } from './FollowCamera'
 import { PickerBridge } from './PickerBridge'
 import { DefenseOverlay } from './DefenseOverlay'
 import { SwarmLayer } from './SwarmLayer'
-import { CAMERA_FOV_DEG, type CameraRig } from './cameraRig'
+import { PlayLayer } from './PlayLayer'
+import { CAMERA_FOV_DEG, followTarget, type CameraRig } from './cameraRig'
 import type { ScenePicker } from './scenePicker'
 import { bootStep } from '../lib/crashReport'
 
@@ -147,8 +147,6 @@ const ORIGIN_POINT: Point = [0, 0]
  * 바뀌는 상태는 그것을 쓰는 작은 컴포넌트(MapLayers, CenterFlag)가 각자 읽는다.
  */
 export const RoadScene = memo(function RoadScene({ rig, picker, active }: Props) {
-  // 카메라가 따라가는 곳: 맵 중심 (지도 좌표의 기준점)
-  const focusTarget = useMemo(() => new Vector3(), [])
 
   // 3D(GL)는 기기 쪽 코드라 죽어도 자바스크립트 오류가 안 남는다. 어디서 꺼졌는지 알 수 있게 단계를 남긴다
   useEffect(() => {
@@ -169,9 +167,10 @@ export const RoadScene = memo(function RoadScene({ rig, picker, active }: Props)
       <CenterFlag rig={rig} />
       <DefenseOverlay rig={rig} />
       <SwarmLayer rig={rig} />
+      <PlayLayer rig={rig} />
 
       <TileStreamer rig={rig} />
-      <FollowCamera target={focusTarget} rig={rig} />
+      <FollowCamera target={followTarget} rig={rig} />
       <PickerBridge picker={picker} />
     </Canvas>
   )

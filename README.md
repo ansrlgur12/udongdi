@@ -11,7 +11,7 @@
 
 ## 지금 상태: 3단계 (게임 계산 엔진) 진행 중
 
-0단계(새 앱 뼈대)는 끝났다. 1단계 검증 방법과 기록표는 [`docs/VERIFY-MAP.md`](docs/VERIFY-MAP.md), 2단계는 [`docs/PERF-CHECK.md`](docs/PERF-CHECK.md), 3단계는 [`docs/SIM.md`](docs/SIM.md).
+0단계(새 앱 뼈대)는 끝났다. 1단계 검증 방법과 기록표는 [`docs/VERIFY-MAP.md`](docs/VERIFY-MAP.md), 2단계는 [`docs/PERF-CHECK.md`](docs/PERF-CHECK.md), 3단계는 [`docs/SIM.md`](docs/SIM.md), 4단계 첫 플레이판은 [`docs/PLAY.md`](docs/PLAY.md).
 
 ### 0단계 (새 앱 뼈대)
 

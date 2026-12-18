@@ -109,6 +109,10 @@ export interface GameState {
   kills: number
   /** 웨이브 물량 배수 (혼자 1, 둘이면 2) */
   crowd: number
+  /** 웨이브 모드에서 이 웨이브까지 막으면 승리 (4단계 첫 플레이판은 10) */
+  lastWave: number
+  /** 보스를 내보내나 (4단계 첫 플레이판은 안 낸다) */
+  bosses: boolean
 }
 
 export type Command =
@@ -143,7 +147,7 @@ interface Cache {
   dirty: boolean
 }
 
-export function createGame(world: World, opts: { seed: number; mode?: Mode; players?: number }): Game {
+export function createGame(world: World, opts: { seed: number; mode?: Mode; players?: number; lastWave?: number; bosses?: boolean }): Game {
   const n = opts.players ?? 1
   const start: Pos = startPos(world)
   const state: GameState = {
@@ -175,6 +179,8 @@ export function createGame(world: World, opts: { seed: number; mode?: Mode; play
     troops: [],
     kills: 0,
     crowd: n,
+    lastWave: opts.lastWave ?? SIM.waveModeWaves,
+    bosses: opts.bosses ?? true,
   }
   return { world, state, cache: emptyCache(world) }
 }
@@ -271,17 +277,20 @@ export function applyCommand(game: Game, cmd: Command): boolean {
   }
 }
 
-/** 길 위 점에 길을 가로지르는 바리게이트. 그 선과 만나는 길(나란한 차선 포함)은 모두 끊긴다 */
-function makeBarricade(world: World, owner: number, e: number, o: number): BarricadeState {
+/** 길 위 점에 놓는 바리게이트 선의 양 끝 [x1, y1, x2, y2] (길에 수직, 큰길은 넓게) */
+export function barricadeEnds(world: World, e: number, o: number): [number, number, number, number] {
   const at = { x: 0, y: 0 }
   posXY(world, e, o, at)
   const { dx, dy } = edgeDir(world, e, o)
   const half = world.edgeMajor[e] ? BARRICADE_HALF_WIDTH_M.major : BARRICADE_HALF_WIDTH_M.minor
-  // 길에 수직인 선분
-  const x1 = at.x + dy * half
-  const y1 = at.y - dx * half
-  const x2 = at.x - dy * half
-  const y2 = at.y + dx * half
+  return [at.x + dy * half, at.y - dx * half, at.x - dy * half, at.y + dx * half]
+}
+
+/** 길 위 점에 길을 가로지르는 바리게이트. 그 선과 만나는 길(나란한 차선 포함)은 모두 끊긴다 */
+function makeBarricade(world: World, owner: number, e: number, o: number): BarricadeState {
+  const at = { x: 0, y: 0 }
+  posXY(world, e, o, at)
+  const [x1, y1, x2, y2] = barricadeEnds(world, e, o)
   const cuts: Array<{ e: number; o: number }> = [{ e, o }]
   const minX = Math.min(x1, x2)
   const maxX = Math.max(x1, x2)
@@ -405,7 +414,7 @@ function phaseTick(game: Game) {
     if (state.spawnAcc > 1) state.spawnAcc = 1
   } else if (state.monsters.length === 0) {
     // 웨이브를 다 막았다
-    if (state.mode === 'wave' && state.wave >= SIM.waveModeWaves) {
+    if (state.mode === 'wave' && state.wave >= state.lastWave) {
       state.phase = 'won'
       return
     }
@@ -431,7 +440,7 @@ function startWave(game: Game) {
   state.phase = 'wave'
   state.toSpawn = waveCount(state.wave, state.crowd)
   state.spawnAcc = 0
-  state.bossPending = SIM.bosses[state.wave] ? state.wave : 0
+  state.bossPending = state.bosses && SIM.bosses[state.wave] ? state.wave : 0
   // 스폰 구역: 웨이브가 지날수록 늘어난다. 새 구역은 외곽 노드에서 난수로
   let want = 0
   for (const from of SIM.wave.zonesFrom) if (state.wave >= from) want++

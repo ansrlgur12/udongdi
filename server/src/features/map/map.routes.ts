@@ -63,7 +63,8 @@ mapRouter.get('/region', async (_req, res) => {
  */
 mapRouter.get('/defense', async (req, res) => {
   const at = latLngSchema.parse(req.query)
-  const body = JSON.stringify(await defenseMap(at))
+  // kakao=0: 게임 화면 (카카오 결과는 저장할 수 없어 게임에 안 쓴다. 검증 화면만 비교용으로 부른다)
+  const body = JSON.stringify(await defenseMap(at, { kakao: req.query.kakao !== '0' }))
   res.type('application/json')
   if (req.acceptsEncodings('gzip')) res.set('Content-Encoding', 'gzip').send(gzipSync(body))
   else res.send(body)

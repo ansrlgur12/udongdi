@@ -18,6 +18,8 @@ export interface WorldStore {
   name: string
   x: number
   y: number
+  /** 가게를 붙인 건물 윤곽 (그리기용, 없으면 null) */
+  building: { height: number; ring: number[] } | null
   /** 가게에서 가장 가까운 길 위 점 (캐릭터가 점령하러 가는 곳, 몬스터가 때리러 가는 곳) */
   access: Pos
 }
@@ -168,7 +170,7 @@ function gameStores(world: World): WorldStore[] {
     if (s.source !== source) continue
     const near = nearestPos(world, s.x, s.y, ACCESS_MAX_M)
     if (!near) continue
-    const store: WorldStore = { kind: s.kind, name: s.name, x: s.x, y: s.y, access: near.pos }
+    const store: WorldStore = { kind: s.kind, name: s.name, x: s.x, y: s.y, building: s.building, access: near.pos }
     if (!s.building) {
       loose.push(store)
       continue

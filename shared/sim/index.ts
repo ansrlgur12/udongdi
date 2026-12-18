@@ -3,6 +3,7 @@ export { buildWorld, nearestPos, posXY, type Pos, type World, type WorldBuilding
 export { buildField, fieldCost, stepOnField, type Field, type Goal } from './field'
 export {
   applyCommand,
+  barricadeEnds,
   createGame,
   loadGame,
   step,
