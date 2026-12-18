@@ -1,6 +1,7 @@
 import type { StoreKind } from '../types'
 import { SIM } from './config'
 import { createGame, step, type Command, type Game, type Mode } from './engine'
+import { buildField, fieldCost, type Field } from './field'
 import { hashState } from './hash'
 import type { Pos, World } from './world'
 
@@ -122,6 +123,9 @@ export function makeStrategy(name: StrategyName, kind: StoreKind): Strategy {
   let plan: Pos[] | null = null
   let towerFor: number[] = []
   let barracks = -1
+  /** 지었다가 부서진 건물: 다시 짓지 않는다 (바깥에 짓고 부서지고 또 짓는 걸 끝없이 되풀이하지 않게) */
+  const built = new Set<number>()
+  const burned = new Set<number>()
   return {
     name: `${name}-${kind}`,
     decide(game) {
@@ -152,20 +156,36 @@ export function makeStrategy(name: StrategyName, kind: StoreKind): Strategy {
         plan = cut.map((e) => nearSinkSide(world, e, (v) => d(v) <= d(world.edgeA[e] === v ? world.edgeB[e] : world.edgeA[e])))
         towerFor = plan.map(() => -1)
       }
-      // 1) 바리게이트 (부서졌으면 다시)
+      // 1) 바리게이트 (부서졌으면 다시). 보스가 있으면 다시 짓지 않는다:
+      //    보스는 병력보다 멀리 쏴서 바깥에서 바리게이트만 부수니, 안으로 들여 병력으로 잡는다
+      const bossOut = state.monsters.some((m) => m.boss > 0)
       plan.forEach((at) => {
+        if (bossOut && state.barricades.some((b) => b.at.e === at.e && Math.abs(b.at.o - at.o) < 1)) return
         const alive = state.barricades.some((b) => b.alive && b.at.e === at.e && Math.abs(b.at.o - at.o) < 1)
         if (!alive && money >= SIM.barricade.cost) {
           out.push({ tick, player: 0, kind: 'barricade', e: at.e, o: at.o })
           money -= SIM.barricade.cost
         }
       })
-      // 2) 바리게이트마다 가까운 건물 하나를 타워로
+      for (const i of built)
+        if (state.buildings[i].kind === 0) {
+          built.delete(i)
+          burned.add(i)
+        }
+      const inside = insideWall(game)
+      const usable = (i: number) => !burned.has(i)
+      /** 안쪽 건물을 먼저, 없으면 (부서진 적 없는) 바깥 건물 */
+      const pick = (at: Pos, maxDist: number) => {
+        const b = nearestPlainBuilding(game, at, maxDist, (i) => usable(i) && inside(i))
+        return b >= 0 ? b : nearestPlainBuilding(game, at, maxDist, usable)
+      }
+      // 2) 바리게이트마다 가까운 (안쪽) 건물 하나를 타워로
       plan.forEach((at, i) => {
         if (towerFor[i] >= 0 && state.buildings[towerFor[i]].kind === 1) return
         if (money < SIM.tower.cost) return
-        const b = nearestPlainBuilding(game, at, 40)
+        const b = pick(at, 40)
         if (b >= 0) {
+          built.add(b)
           out.push({ tick, player: 0, kind: 'tower', building: b })
           towerFor[i] = b
           money -= SIM.tower.cost
@@ -174,8 +194,9 @@ export function makeStrategy(name: StrategyName, kind: StoreKind): Strategy {
       // 3) 병영 하나와 병력
       if (barracks < 0 || state.buildings[barracks].kind !== 2) {
         if (money >= SIM.barracks.cost) {
-          const b = nearestPlainBuilding(game, base, 200)
+          const b = pick(base, 200)
           if (b >= 0) {
+            built.add(b)
             out.push({ tick, player: 0, kind: 'barracks', building: b })
             barracks = b
             money -= SIM.barracks.cost
@@ -191,8 +212,9 @@ export function makeStrategy(name: StrategyName, kind: StoreKind): Strategy {
       // 4) 남는 돈은 타워를 더
       if (money >= SIM.tower.cost * 2) {
         for (const at of plan) {
-          const b = nearestPlainBuilding(game, at, 60)
+          const b = pick(at, 60)
           if (b >= 0) {
+            built.add(b)
             out.push({ tick, player: 0, kind: 'tower', building: b })
             break
           }
@@ -203,7 +225,20 @@ export function makeStrategy(name: StrategyName, kind: StoreKind): Strategy {
   }
 }
 
-function nearestPlainBuilding(game: Game, at: Pos, maxDist: number): number {
+/**
+ * 바리게이트 안쪽 건물만 (외곽에서 바리게이트를 안 넘고는 못 닿는 곳).
+ * 바깥에 지으면 몬스터가 몰려가 금방 부수고, 다시 지으면 또 몰려가 웨이브가 끝나지 않는다
+ */
+function insideWall(game: Game): (i: number) => boolean {
+  const { world } = game
+  let f: Field | null = null
+  return (i) => {
+    f ??= buildField(world, world.entries.map((v, k) => { const e = world.adj[v][0]; return { e, o: world.edgeA[e] === v ? 0 : world.edgeLen[e], id: k } }), game.cache.cuts, 1, 0)
+    return fieldCost(world, f, game.cache.cuts, world.buildings[i].access) === Infinity
+  }
+}
+
+function nearestPlainBuilding(game: Game, at: Pos, maxDist: number, ok: (i: number) => boolean = () => true): number {
   const { world, state } = game
   const pt = { x: 0, y: 0 }
   // 길 위 점 좌표
@@ -218,7 +253,7 @@ function nearestPlainBuilding(game: Game, at: Pos, maxDist: number): number {
   let best = -1
   let bestD = maxDist * maxDist
   world.buildings.forEach((b, i) => {
-    if (state.buildings[i].kind !== 0) return
+    if (state.buildings[i].kind !== 0 || !ok(i)) return
     const d = (b.x - pt.x) * (b.x - pt.x) + (b.y - pt.y) * (b.y - pt.y)
     if (d < bestD) {
       bestD = d

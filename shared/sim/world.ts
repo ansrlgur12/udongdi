@@ -153,6 +153,8 @@ export function buildWorld(map: DefenseMap): World {
     mainEdge: mainEdges(nodeCount, edgeA, edgeB, adj, center),
   }
   const onMain = (e: number) => world.mainEdge[e] === 1
+  // 몬스터가 나오는 외곽: 맵 중심과 길로 이어진 곳만 (따로 떨어진 길에서 나오면 갈 곳이 없어 웨이브가 끝나지 않는다)
+  world.entries = world.entries.filter((v) => world.adj[v].some((e) => onMain(e)))
   world.stores = gameStores(world, onMain)
   for (let i = 0; i < map.buildings.length; i += 3) {
     const x = map.buildings[i]
