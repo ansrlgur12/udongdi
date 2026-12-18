@@ -126,6 +126,46 @@ describe('판 계산 엔진', () => {
     expect(game.state.tick / 10).toBeLessThan(6)
   })
 
+  it('추가 점령은 돈이 들고, 무너지면 회색이 되어 인컴이 끊기고, 다시 들어가면 공짜로 되찾는다', () => {
+    const game = createGame(world, { seed: 1 })
+    const s = game.state
+    const p = s.players[0]
+    applyCommand(game, { tick: 0, player: 0, kind: 'capture', store: 0 })
+    runUntil(game, () => p.base >= 0)
+    const mid = world.stores.findIndex((w) => w.kind === 'mid')
+    p.money = SIM.stores.mid.captureCost - 1
+    expect(applyCommand(game, { tick: s.tick, player: 0, kind: 'capture', store: mid })).toBe(false)
+    p.money = SIM.stores.mid.captureCost
+    expect(applyCommand(game, { tick: s.tick, player: 0, kind: 'capture', store: mid })).toBe(true)
+    runUntil(game, () => s.stores[mid].owner === 0, 2000)
+    expect(s.stores[mid].owner).toBe(0)
+    expect(p.base).toBe(0)
+    expect(p.money).toBeLessThan(SIM.stores.mid.captureCost)
+    // 몬스터에게 무너지면 회색 (캐릭터는 빼 둔다: 몬스터가 캐릭터부터 쫓으니)
+    p.alive = false
+    s.stores[mid].hp = 1
+    s.monsters.push({ x: world.stores[mid].x - 8, y: world.stores[mid].y, hp: 1e9, cooldown: 0, boss: 0 })
+    s.phase = 'wave'
+    s.toSpawn = 0
+    s.bossPending = 0
+    runUntil(game, () => s.stores[mid].owner < 0, 2000)
+    expect(s.stores[mid].owner).toBe(-1)
+    expect(s.stores[mid].lost).toBe(0)
+    expect(s.phase).toBe('wave')
+    // 인컴이 끊긴다: 본진 몫만 들어온다
+    s.monsters = []
+    p.alive = true
+    p.money = 0
+    for (let i = 0; i < 10; i++) step(game)
+    expect(p.money).toBeCloseTo(SIM.stores.small.income, 5)
+    // 공짜로 되찾는다
+    p.money = 0
+    expect(applyCommand(game, { tick: s.tick, player: 0, kind: 'capture', store: mid })).toBe(true)
+    runUntil(game, () => s.stores[mid].owner === 0, 2000)
+    expect(s.stores[mid].owner).toBe(0)
+    expect(s.stores[mid].lost).toBe(-1)
+  })
+
   it('점령은 가게 근처에서만: 멀면 가게 앞까지 걸어가고, 조이스틱으로 벗어나면 멈춘다', () => {
     const game = createGame(world, { seed: 1 })
     const far = world.stores.findIndex((s) => s.kind === 'big')

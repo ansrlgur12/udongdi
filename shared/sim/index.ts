@@ -5,6 +5,7 @@ export {
   applyCommand,
   barricadeLimit,
   barricadesUp,
+  captureCost,
   buildingDoor,
   createGame,
   inBuildRange,

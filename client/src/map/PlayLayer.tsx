@@ -38,6 +38,8 @@ export const STORE_PLAY_COLORS: Record<StoreKind, string> = { small: '#22c55e', 
 
 export const PLAY_COLORS = {
   mine: '#2563eb',
+  /** 무너져 회색이 된 내 옛 가게 */
+  lost: '#9ca3af',
   barricade: '#facc15',
   monster: '#dc2626',
   troop: '#0ea5e9',
@@ -83,11 +85,12 @@ const MATS = {
   remove: overlay(PLAY_COLORS.remove),
   ghost: overlay(PLAY_COLORS.preview, 0.55),
 }
-const ROOF_MATS: Record<StoreKind | 'mine', MeshBasicMaterial> = {
+const ROOF_MATS: Record<StoreKind | 'mine' | 'lost', MeshBasicMaterial> = {
   small: overlay(STORE_PLAY_COLORS.small, 0.8),
   mid: overlay(STORE_PLAY_COLORS.mid, 0.8),
   big: overlay(STORE_PLAY_COLORS.big, 0.8),
   mine: overlay(PLAY_COLORS.mine, 0.85),
+  lost: overlay(PLAY_COLORS.lost, 0.85),
 }
 /** 떠 있는 가게 표시 (보석 모양) */
 const GEM_GEO = new OctahedronGeometry(1, 0)
@@ -175,7 +178,8 @@ const Stores = memo(function Stores({ world, width }: { world: World; width: num
       const c = ringCenter(ring)
       const h = heightAt(c.x, c.y) + (s.building?.height ?? 0)
       const mine = game.state.stores[i].owner === 0
-      return { geometry: roofGeometry(ring, h + 0.6), mat: ROOF_MATS[mine ? 'mine' : s.kind], top: h, c, kind: s.kind, mine, ring }
+      const lost = !mine && game.state.stores[i].lost === 0
+      return { geometry: roofGeometry(ring, h + 0.6), mat: ROOF_MATS[mine ? 'mine' : lost ? 'lost' : s.kind], top: h, c, kind: s.kind, mine, lost, ring }
     })
   }, [world, version])
   useEffect(() => () => roofs.forEach((r) => r.geometry.dispose()), [roofs])
@@ -206,7 +210,7 @@ const Stores = memo(function Stores({ world, width }: { world: World; width: num
       m.makeScale(s, s * 1.4, s)
       m.setPosition(r.c.x, r.top + 6 + s * 1.6, -r.c.y)
       mesh.setMatrixAt(i, m)
-      mesh.setColorAt(i, color.set(r.mine ? PLAY_COLORS.mine : STORE_PLAY_COLORS[r.kind]))
+      mesh.setColorAt(i, color.set(r.mine ? PLAY_COLORS.mine : r.lost ? PLAY_COLORS.lost : STORE_PLAY_COLORS[r.kind]))
     })
     mesh.count = roofs.length
     return mesh

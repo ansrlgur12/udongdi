@@ -5,6 +5,7 @@ import {
   barricadeLimit,
   barricadesUp,
   buildWorld,
+  captureCost,
   cellOf,
   createGame,
   DT,
@@ -176,6 +177,8 @@ let pending: Command[] = []
 /** 이 판에 넣은 명령 기록 (나중에 랭킹 확인·멀티에 쓴다) */
 let log: Command[] = []
 let lastSig = ''
+/** 무너졌다고 이미 알린 가게 */
+const lostShown = new Set<number>()
 let seed = 1
 let toastId = 0
 /** 마지막으로 넣은 조이스틱 방향 (조금 바뀐 건 다시 넣지 않는다) */
@@ -188,6 +191,7 @@ function newGame(world: World): Game {
   pending = []
   log = []
   lastSig = ''
+  lostShown.clear()
   lastSteer = { x: 0, y: 0 }
   return createGame(world, { seed, mode: 'wave', lastWave: PLAY_LAST_WAVE, bosses: false })
 }
@@ -197,7 +201,7 @@ function structureSig(state: GameState): string {
   let s = ''
   for (const b of state.barricades) s += b.alive ? '1' : '0'
   s += '|'
-  for (const st of state.stores) s += st.owner + ','
+  for (const st of state.stores) s += `${st.owner}/${st.lost},`
   s += '|'
   state.buildings.forEach((b, i) => {
     if (b.kind !== 0) s += `${i}:${b.kind}:${b.rally ? `${b.rally.x}/${b.rally.y}` : ''},`
@@ -266,12 +270,12 @@ function storeMenu(game: Game, s: number): Menu {
   const mark: MenuMark = { type: 'store', store: s }
   const title = `${KIND_LABEL[store.kind]} · ${store.name}`
   if (state.stores[s].owner === 0) {
-    if (p.base !== s) return { title, sub: `내 가게 · 인컴 +${info.income}/초`, mark, options: [] }
+    if (p.base !== s) return { title, sub: `내 가게 · 인컴 +${info.income}/초 · 체력 ${Math.ceil(state.stores[s].hp)}/${info.hp}`, mark, options: [] }
     // 본진: 판 안 연구
     const lv = p.research.barricades
     return {
       title,
-      sub: `내 본진 · 인컴 +${info.income}/초 · 연구`,
+      sub: `내 본진 · 인컴 +${info.income}/초 · 체력 ${Math.ceil(state.stores[s].hp)}/${info.hp}`,
       mark,
       options: [
         {
@@ -284,17 +288,23 @@ function storeMenu(game: Game, s: number): Menu {
       ],
     }
   }
+  const lost = state.stores[s].lost === 0
+  const cost = captureCost(world, state, 0, s)
   let disabled: string | undefined
-  if (p.base >= 0) disabled = '추가 점령은 다음 버전에서 열려요'
-  else if (p.capturing === s) disabled = '점령하는 중이에요'
+  if (p.capturing === s) disabled = '점령하는 중이에요'
   else if (!inCaptureRange(world, p, s)) disabled = `가게 ${SIM.player.captureRange}m 안으로 가야 점령할 수 있어요`
   return {
     title,
-    sub: `점령하면 인컴 +${info.income}/초 · 체력 ${info.hp}`,
+    sub: lost
+      ? `무너져서 회색이 됐어요 · 되찾으면 인컴 +${info.income}/초`
+      : p.base < 0
+        ? `점령하면 인컴 +${info.income}/초 · 체력 ${info.hp}`
+        : `추가 점령하면 인컴 +${info.income}/초 · 대신 지킬 곳이 늘어요`,
     mark,
     options: [
       {
-        label: p.base < 0 ? '본진으로 점령 (무료)' : '점령',
+        label: p.base < 0 ? '본진으로 점령 (무료)' : lost ? '되찾기 (무료)' : '점령',
+        cost: cost > 0 ? cost : undefined,
         detail: disabled ?? `${SIM.player.captureSeconds}초 동안 가게 가까이 있으면 내 것`,
         cmd: { kind: 'capture', store: s },
         disabled,
@@ -604,6 +614,14 @@ export const usePlay = create<PlayStore>((set, get) => {
         const sig = structureSig(state)
         if (sig !== lastSig) {
           lastSig = sig
+          // 내 가게가 무너지면 알린다 (본진은 판이 끝나니 빼고)
+          state.stores.forEach((st, i) => {
+            if (st.lost === 0 && st.owner < 0 && !lostShown.has(i)) {
+              lostShown.add(i)
+              if (i !== state.players[0].base) say(`${KIND_LABEL[world.stores[i].kind]} ${world.stores[i].name}이(가) 무너졌어요 · 다시 들어가면 공짜로 되찾아요`)
+            }
+            if (st.owner === 0) lostShown.delete(i)
+          })
           set({ version: get().version + 1 })
         }
       }

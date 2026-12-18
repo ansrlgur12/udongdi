@@ -47,9 +47,11 @@ export interface PlayerState {
 }
 
 export interface StoreState {
-  /** 주인 (없으면 -1 = 회색) */
+  /** 주인 (없으면 -1) */
   owner: number
   hp: number
+  /** 무너져 회색이 된 가게의 옛 주인 (없으면 -1). 옛 주인은 공짜로 되찾는다 */
+  lost: number
 }
 
 /** 일반 건물: 0 그대로, 1 타워, 2 병영, 3 무너짐 (다시 못 짓는다) */
@@ -196,7 +198,7 @@ export function createGame(world: World, opts: { seed: number; mode?: Mode; play
       captureTime: 0,
       research: { barricades: 0 },
     })),
-    stores: world.stores.map(() => ({ owner: -1, hp: 0 })),
+    stores: world.stores.map(() => ({ owner: -1, hp: 0, lost: -1 })),
     buildings: world.buildings.map(() => ({ kind: 0, owner: -1, hp: 0, cooldown: 0, queue: 0, produce: 0, rally: null })),
     barricades: [],
     monsters: [],
@@ -276,7 +278,7 @@ export function applyCommand(game: Game, cmd: Command): boolean {
       const store = world.stores[cmd.store]
       const st = state.stores[cmd.store]
       if (!store || st.owner === cmd.player) return false
-      const cost = p.base < 0 ? 0 : SIM.stores[store.kind].captureCost
+      const cost = captureCost(world, state, cmd.player, cmd.store)
       if (p.money < cost) return false
       // 가게 가까이면 그 자리에서, 아니면 가게 앞 길까지 걸어가서 (바리게이트에 막혀 못 가면 안 된다)
       const near = inCaptureRange(world, p, cmd.store)
@@ -352,6 +354,12 @@ export function applyCommand(game: Game, cmd: Command): boolean {
 }
 
 /** 가게 앞 (가게에서 가장 가까운 길 위 점): 점령하러 걸어가는 곳 */
+/** 이 가게를 점령하는 값: 첫 점령(본진)과 잃은 가게 되찾기는 공짜 */
+export function captureCost(world: World, state: GameState, player: number, store: number): number {
+  if (state.players[player].base < 0 || state.stores[store].lost === player) return 0
+  return SIM.stores[world.stores[store].kind].captureCost
+}
+
 export function storeDoor(world: World, s: number): Point {
   const a = world.stores[s].access
   const out = { x: 0, y: 0 }
@@ -765,11 +773,12 @@ function movePlayers(game: Game) {
     p.captureTime += DT
     if (p.captureTime + 1e-9 < SIM.player.captureSeconds) return
     const kind: StoreKind = world.stores[s].kind
-    const cost = p.base < 0 ? 0 : SIM.stores[kind].captureCost
+    const cost = captureCost(world, state, i, s)
     if (p.money >= cost && state.stores[s].owner !== i) {
       p.money -= cost
       state.stores[s].owner = i
       state.stores[s].hp = SIM.stores[kind].hp
+      state.stores[s].lost = -1
       if (p.base < 0 || state.stores[p.base].owner !== i) {
         p.base = s
         const door = storeDoor(world, s)
@@ -1085,7 +1094,9 @@ function damageStructure(game: Game, id: number, damage: number) {
   s.hp -= damage
   if (s.hp <= 0) {
     const owner = s.owner
+    // 회색으로 돌아가 인컴이 끊긴다. 옛 주인은 다시 들어가면 공짜로 되찾는다
     s.owner = -1
+    s.lost = owner
     s.hp = 0
     game.cache.dirty = true
     // 본진이 무너지면 판이 끝난다
