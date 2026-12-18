@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { StatusBar } from 'expo-status-bar'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
@@ -6,7 +6,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import type { LatLng } from '@udongdi/shared/types'
 import { unproject } from '@udongdi/shared/geo'
 import { RoadScene } from './map/RoadScene'
-import { CameraGestures } from './map/CameraGestures'
+import { CameraGestures, type DragHandlers } from './map/CameraGestures'
 import { createCameraRig } from './map/cameraRig'
 import { createScenePicker, pickGround } from './map/scenePicker'
 import { useGame } from './store/game'
@@ -122,6 +122,23 @@ export default function App() {
     if (p) usePlay.getState().tapGround(p.x, p.y)
   }
 
+  /** 게임 중 바리게이트를 그릴 때: 한 손가락으로 끈 시작점→끝점이 바리게이트가 된다 (지도는 움직이지 않는다) */
+  const drawFrom = useRef<{ x: number; y: number } | null>(null)
+  const playDrag: DragHandlers = {
+    start: (x, y) => {
+      drawFrom.current = usePlay.getState().placing ? pickGround(picker, x, y) : null
+      return !!drawFrom.current
+    },
+    move: (x, y) => {
+      const a = drawFrom.current
+      const b = pickGround(picker, x, y)
+      if (a && b) usePlay.getState().placeDraw(a.x, a.y, b.x, b.y)
+    },
+    end: () => {
+      drawFrom.current = null
+    },
+  }
+
   /** 가운데 핀의 "지금 위치": 지도 기준점을 휴대폰 위치로 옮긴다 */
   const locateHere = () => {
     rig.following = true
@@ -151,7 +168,7 @@ export default function App() {
             <View style={styles.sceneWrap}>
               {/* 3D 지도는 게임 화면에서만 그린다. 메뉴에서는 멈춰 두고 메뉴가 덮는다 */}
               <RoadScene rig={rig} picker={picker} active={inGame} />
-              {inGame && <CameraGestures rig={rig} onLongPress={picking ? pickAt : undefined} onTap={verifying ? verifyTap : playing ? playTap : undefined} />}
+              {inGame && <CameraGestures rig={rig} onLongPress={picking ? pickAt : undefined} onTap={verifying ? verifyTap : playing ? playTap : undefined} drag={playing ? playDrag : undefined} />}
               {/* 카카오 택시처럼 지도 한가운데 고정 핀: 지도를 움직여 핀 아래를 맵 중심으로 */}
               {picking && !placeSheet && <CenterPin rig={rig} />}
               {picking && <PlaceSheet near={focusLatLng} onChosen={onPlaceChosen} />}

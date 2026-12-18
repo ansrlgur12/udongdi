@@ -69,6 +69,10 @@ export interface Placing {
   y: number
   angle: number
   len: number
+  /** 탭으로 그릴 때 먼저 찍은 시작점 (끝점을 기다리는 중) */
+  start: { x: number; y: number } | null
+  /** 선이 그려져 있어 놓을 수 있는지 */
+  ready: boolean
 }
 
 /** 화면에서 만드는 명령 (틱·플레이어는 넣을 때 붙인다) */
@@ -137,6 +141,10 @@ interface PlayStore {
   closeMenu: () => void
   cancelRally: () => void
   /** 바리게이트 놓기: 돌리기(도), 길이(m) 바꾸기, 놓기, 그만 */
+  /** 바리게이트 그리기를 시작한다 (아래 버튼) */
+  placeBegin: () => void
+  /** 시작점에서 끝점까지 바리게이트 선을 그린다 (끌기·두 번 탭) */
+  placeDraw: (ax: number, ay: number, bx: number, by: number) => void
   placeRotate: (deg: number) => void
   placeLength: (dm: number) => void
   placeConfirm: () => void
@@ -415,9 +423,12 @@ export const usePlay = create<PlayStore>((set, get) => {
         if (queue({ kind: 'rally', building: from, x: round1(x), y: round1(y) }, '병영이 없어져서 보낼 수 없어요')) say('병력이 그리로 가요')
         return
       }
-      // 0. 바리게이트를 놓는 중이면 자리를 옮긴다
+      // 0. 바리게이트를 그리는 중: 첫 탭은 시작점, 다음 탭은 끝점
       const placing = get().placing
-      if (placing) return set({ placing: { ...placing, x, y } })
+      if (placing) {
+        if (!placing.start) return set({ placing: { ...placing, start: { x, y }, ready: false } })
+        return get().placeDraw(placing.start.x, placing.start.y, x, y)
+      }
       // 1. 가게 건물 안
       const inStore = world.stores.findIndex((s) => s.building && insideRing(s.building.ring, x, y))
       if (inStore >= 0) return set({ menu: storeMenu(game, inStore) })
@@ -466,7 +477,7 @@ export const usePlay = create<PlayStore>((set, get) => {
       const up = barricadesUp(state, 0)
       const limit = barricadeLimit(p)
       const full = up >= limit ? `바리게이트 한도 ${up}/${limit}개 · 본진을 탭해 연구하면 늘어요` : undefined
-      const place: Placing = { x, y, angle, len: PLACE_LEN }
+      const place: Placing = { x, y, angle, len: PLACE_LEN, start: null, ready: true }
       set({
         menu: {
           title: near ? (world.edgeMajor[near.pos.e] ? '큰길' : '길') : '빈 땅',
@@ -506,17 +517,39 @@ export const usePlay = create<PlayStore>((set, get) => {
     closeMenu: () => set({ menu: null }),
     cancelRally: () => set({ rallyFrom: null }),
 
+    placeBegin() {
+      const game = get().game
+      if (!game) return
+      const p = game.state.players[0]
+      const up = barricadesUp(game.state, 0)
+      const limit = barricadeLimit(p)
+      if (up >= limit) return say(`바리게이트 한도 ${up}/${limit}개 · 본진을 탭해 연구하면 늘어요`)
+      set({ menu: null, rallyFrom: null, placing: { x: p.x, y: p.y, angle: 0, len: PLACE_LEN, start: null, ready: false } })
+    },
+    placeDraw(ax, ay, bx, by) {
+      const pl = get().placing
+      if (!pl) return
+      const dx = bx - ax
+      const dy = by - ay
+      const d = Math.hypot(dx, dy)
+      // 너무 짧게 끌면 방향은 그대로 두고 가장 짧은 길이로
+      const angle = d > 0.5 ? (Math.atan2(dy, dx) * 180) / Math.PI : pl.angle
+      const len = Math.max(SIM.barricade.minLength, Math.min(SIM.barricade.maxLength, d))
+      const a = (angle * Math.PI) / 180
+      set({ placing: { x: ax + (Math.cos(a) * len) / 2, y: ay + (Math.sin(a) * len) / 2, angle, len, start: null, ready: true } })
+    },
     placeRotate(deg) {
       const pl = get().placing
-      if (pl) set({ placing: { ...pl, angle: (((pl.angle + deg) % 360) + 360) % 360 } })
+      if (pl?.ready) set({ placing: { ...pl, angle: (((pl.angle + deg) % 360) + 360) % 360 } })
     },
     placeLength(dm) {
       const pl = get().placing
-      if (pl) set({ placing: { ...pl, len: Math.max(SIM.barricade.minLength, Math.min(SIM.barricade.maxLength, pl.len + dm)) } })
+      if (pl?.ready) set({ placing: { ...pl, len: Math.max(SIM.barricade.minLength, Math.min(SIM.barricade.maxLength, pl.len + dm)) } })
     },
     placeConfirm() {
       const { placing: pl, game } = get()
       if (!pl || !game) return
+      if (!pl.ready) return say('먼저 지도에서 바리게이트를 그려 주세요')
       const [x1, y1, x2, y2] = placingEnds(pl)
       const p = game.state.players[0]
       const fail =
@@ -598,8 +631,10 @@ const round1 = (v: number) => Math.round(v * 10) / 10
 /** 놓으려는 바리게이트 선의 양 끝 (0.1m 단위) */
 export function placingEnds(pl: Placing): [number, number, number, number] {
   const a = (pl.angle * Math.PI) / 180
-  const hx = (Math.cos(a) * pl.len) / 2
-  const hy = (Math.sin(a) * pl.len) / 2
+  // 끝을 0.1m로 반올림해도 길이 한도(4~30m) 안에 들게 조금 안쪽으로
+  const len = Math.max(SIM.barricade.minLength + 0.1, Math.min(SIM.barricade.maxLength - 0.1, pl.len))
+  const hx = (Math.cos(a) * len) / 2
+  const hy = (Math.sin(a) * len) / 2
   return [round1(pl.x - hx), round1(pl.y - hy), round1(pl.x + hx), round1(pl.y + hy)]
 }
 

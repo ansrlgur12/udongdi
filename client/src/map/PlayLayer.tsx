@@ -278,7 +278,15 @@ const Preview = memo(function Preview({ world, width }: { world: World; width: n
   const menuMark = usePlay((s) => s.menu?.mark ?? null)
   const placing = usePlay((s) => s.placing)
   // 바리게이트를 놓는 중이면 그 선을 보여 준다
-  const mark: MenuMark | null = menuMark ?? (placing ? { type: 'barricade', ends: placingEnds(placing), remove: false } : null)
+  // 탭으로 그리는 중이면 찍은 시작점에 작은 표시
+  const start = placing?.start
+  const mark: MenuMark | null =
+    menuMark ??
+    (start
+      ? { type: 'barricade', ends: [start.x - 1.5, start.y, start.x + 1.5, start.y], remove: false }
+      : placing?.ready
+        ? { type: 'barricade', ends: placingEnds(placing), remove: false }
+        : null)
   // 가게 메뉴는 0.2초마다 새로 만들어지니, 같은 자리면 다시 그리지 않는다
   const key = mark ? JSON.stringify(mark) : ''
   const shape = useMemo(() => {

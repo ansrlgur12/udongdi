@@ -30,7 +30,7 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
   const closePlay = useGame((s) => s.closePlay)
   const center = useGame((s) => s.center)
   const { status, error, snap, speed, toast, menu, rallyFrom, placing, choose, closeMenu, cancelRally, nextSpeed, restart, start, steer } = usePlay()
-  const { placeRotate, placeLength, placeConfirm, placeCancel } = usePlay()
+  const { placeBegin, placeRotate, placeLength, placeConfirm, placeCancel } = usePlay()
 
   // 알림은 잠깐 보이고 사라진다
   const [shownToast, setShownToast] = useState<string | null>(null)
@@ -172,13 +172,18 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
       )}
 
       {/* 아래: 조이스틱, 속도·그만하기 */}
-      {/* 바리게이트 놓기: 지도를 탭하면 자리를 옮기고, 버튼으로 돌리고 길이를 바꾼다 */}
+      {/* 바리게이트 놓기: 지도에서 끌거나 시작점·끝점을 탭해 그리고, 버튼으로 다듬은 뒤 놓는다 */}
       {placing && !over && (
         <View style={styles.placeWrap} pointerEvents="box-none">
           <View style={styles.placeCard}>
             <Text style={styles.placeTitle}>
-              바리게이트 {Math.round(placing.len)}m · 지도를 탭하면 자리를 옮겨요
+              {placing.start
+                ? '끝점을 탭하세요'
+                : placing.ready
+                  ? `바리게이트 ${Math.round(placing.len)}m · 다시 끌거나 탭하면 새로 그려요`
+                  : '지도에서 끌어서 그리거나, 시작점·끝점을 탭하세요'}
             </Text>
+            <Text style={styles.placeSub}>그리는 동안은 한 손가락으로 지도가 안 움직여요 (두 손가락으로 확대·회전)</Text>
             <View style={styles.row}>
               <GameButton style={styles.grow} label="↺" color="white" size="sm" onPress={() => placeRotate(15)} />
               <GameButton style={styles.grow} label="↻" color="white" size="sm" onPress={() => placeRotate(-15)} />
@@ -195,6 +200,9 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
 
       {!over && <Joystick style={styles.stick} onChange={onStick} />}
       <View style={styles.side}>
+        {!over && !placing && (
+          <GameButton label="바리게이트" color="yellow" size="sm" onPress={() => (playEffect('tap'), placeBegin())} />
+        )}
         <GameButton label={`×${speed}`} color="blue" size="sm" onPress={nextSpeed} />
         <GameButton label="그만" color="navy" size="sm" onPress={() => (playEffect('tap'), closePlay())} />
       </View>
@@ -261,6 +269,7 @@ const styles = StyleSheet.create({
   costShort: { color: '#dc2626' },
   placeWrap: { position: 'absolute', left: 0, right: 0, bottom: 170, alignItems: 'center' },
   placeCard: { width: '86%', maxWidth: 380, gap: 8, padding: 12, borderRadius: 18, borderWidth: BORDER, borderBottomWidth: LIP, borderColor: INK, backgroundColor: '#ffffff' },
+  placeSub: { fontFamily: FONT.body, fontSize: 11, color: '#5b6593', textAlign: 'center' },
   placeTitle: { fontFamily: FONT.button, fontSize: 13, color: INK, textAlign: 'center' },
   rallyWrap: { position: 'absolute', left: 0, right: 0, top: 110, alignItems: 'center' },
   rallyBar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, borderWidth: BORDER, borderColor: INK, backgroundColor: '#ccfbf1' },
@@ -269,7 +278,7 @@ const styles = StyleSheet.create({
   toastWrap: { position: 'absolute', left: 0, right: 0, top: 150, alignItems: 'center' },
   toast: { fontFamily: FONT.button, fontSize: 14, color: '#ffffff', backgroundColor: 'rgba(23,28,58,0.85)', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, overflow: 'hidden' },
   stick: { position: 'absolute', left: 16, bottom: 24 },
-  side: { position: 'absolute', right: 12, bottom: 40, gap: 8, width: 76 },
+  side: { position: 'absolute', right: 12, bottom: 40, gap: 8, width: 104 },
   overlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.35)' },
   resultTitle: { fontFamily: FONT.button, fontSize: 22, textAlign: 'center' },
 })
