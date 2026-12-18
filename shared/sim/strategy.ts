@@ -138,9 +138,11 @@ export function makeStrategy(name: StrategyName, kind: StoreKind): Strategy {
         }
         return out
       }
+      const base = world.stores[p.base].access
+      // 점령은 가게 50m 안 어디서나 되니, 끝나면 본진 앞(바리게이트 안쪽)으로 돌아간다
+      if (!p.goal && (p.pos.e !== base.e || Math.abs(p.pos.o - base.o) > 1)) out.push({ tick, player: 0, kind: 'move', e: base.e, o: base.o })
       if (name === 'idle') return out
       let money = p.money
-      const base = world.stores[p.base].access
       if (!plan) {
         const cut = minCutNearBase(world, base)
         // 본진 쪽 끝: 길 양 끝 중 본진에 더 가까운 쪽 (좌표로 충분)
