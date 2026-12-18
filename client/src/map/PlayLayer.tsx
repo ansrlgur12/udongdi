@@ -43,6 +43,7 @@ export const PLAY_COLORS = {
   barricade: '#facc15',
   monster: '#dc2626',
   troop: '#0ea5e9',
+  worker: '#f59e0b',
   player: '#1d4ed8',
   ring: '#ffffff',
   tower: '#1e40af',
@@ -53,6 +54,7 @@ export const PLAY_COLORS = {
 
 const MONSTER_CAP = 600
 const TROOP_CAP = 200
+const WORKER_CAP = 16
 /** 카메라가 이보다 멀면 몬스터를 빨간 점으로 */
 const DOT_DISTANCE_M = 800
 const LIFT = 1.5
@@ -339,7 +341,7 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
     const dots = new Points(g, new PointsMaterial({ color: PLAY_COLORS.monster, size: 4 * dpr, sizeAttenuation: false, depthTest: false, transparent: true }))
     dots.frustumCulled = false
     dots.renderOrder = 21
-    return { monsters: make(PLAY_COLORS.monster, MONSTER_CAP), troops: make(PLAY_COLORS.troop, TROOP_CAP), player: make(PLAY_COLORS.player, 2), dots, body }
+    return { monsters: make(PLAY_COLORS.monster, MONSTER_CAP), troops: make(PLAY_COLORS.troop, TROOP_CAP), workers: make(PLAY_COLORS.worker, WORKER_CAP), player: make(PLAY_COLORS.player, 2), dots, body }
   }, [dpr])
   useEffect(
     () => () => {
@@ -425,6 +427,15 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
     meshes.troops.count = tn
     meshes.troops.instanceMatrix.needsUpdate = true
 
+    const workers = state.workers
+    const wn = Math.min(workers.length, WORKER_CAP)
+    for (let i = 0; i < wn; i++) {
+      const p = place(workers[i], null, workers[i].x, workers[i].y)
+      write(meshes.workers, i, p.x, p.y, p.dx, p.dy, far ? 5 : 1.2)
+    }
+    meshes.workers.count = wn
+    meshes.workers.instanceMatrix.needsUpdate = true
+
     // 캐릭터: 크게, 카메라가 따라간다
     const me = state.players[0]
     if (me.alive) {
@@ -441,6 +452,7 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
     <>
       <primitive object={meshes.monsters} />
       <primitive object={meshes.troops} />
+      <primitive object={meshes.workers} />
       <primitive object={meshes.player} />
       <primitive object={meshes.dots} />
     </>

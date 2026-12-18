@@ -97,7 +97,7 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
           </View>
           <View style={styles.hp}>
             <Text style={styles.small}>
-              캐릭터 · 병력 {snap.troops} · 바리게이트 {snap.barricades}/{snap.barricadeLimit}
+              캐릭터 · 병력 {snap.troops} · 작업자 {snap.workers} · 바리게이트 {snap.barricades}/{snap.barricadeLimit}
             </Text>
             <Bar value={snap.playerHp} max={SIM.player.hp} color="#16a34a" />
           </View>

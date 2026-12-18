@@ -1,6 +1,6 @@
 import type { StoreKind } from '../types'
 import { SIM } from './config'
-import { barricadeLimit, barricadesUp, createGame, inBuildRange, researchCost, step, storeDoor, type Command, type Game, type Mode } from './engine'
+import { barricadeLimit, barricadesUp, createGame, inBuildRange, researchCost, step, storeDoor, workerCount, type Command, type Game, type Mode } from './engine'
 import { cellCenter, nearestOpen } from './nav'
 import { hashState } from './hash'
 import type { World } from './world'
@@ -98,7 +98,12 @@ export function makeStrategy(name: StrategyName, kind: StoreKind): Strategy {
           money -= SIM.tower.cost
         }
       }
-      // 4) 병영 하나와 병력 (병력은 home에 모인다)
+      // 4) 작업자 둘 (부서진 바리게이트를 알아서 고친다)
+      if (workerCount(state, 0) < 2 && money >= SIM.worker.cost) {
+        out.push({ tick, player: 0, kind: 'worker' })
+        money -= SIM.worker.cost
+      }
+      // 5) 병영 하나와 병력 (병력은 home에 모인다)
       if (barracks < 0 || state.buildings[barracks].kind !== 2) {
         if (money >= SIM.barracks.cost) {
           const b = nearestFree(game, at)

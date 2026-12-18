@@ -5,6 +5,9 @@ import {
   barricadeLimit,
   barricadesUp,
   buildWorld,
+  BUILDING_JOB,
+  STORE_JOB,
+  workerCount,
   captureCost,
   cellOf,
   createGame,
@@ -62,6 +65,7 @@ export interface PlaySnapshot {
   /** 세운 바리게이트 / 한도 */
   barricades: number
   barricadeLimit: number
+  workers: number
 }
 
 /** 놓으려는 바리게이트: 가운데, 방향(도, 동쪽 0에서 반시계), 길이 (m) */
@@ -235,6 +239,7 @@ function snapshot(game: Game, barracks: number): PlaySnapshot {
     troops: state.troops.length,
     barricades: barricadesUp(state, 0),
     barricadeLimit: barricadeLimit(p),
+    workers: workerCount(state, 0),
   }
 }
 
@@ -270,7 +275,9 @@ function storeMenu(game: Game, s: number): Menu {
   const mark: MenuMark = { type: 'store', store: s }
   const title = `${KIND_LABEL[store.kind]} · ${store.name}`
   if (state.stores[s].owner === 0) {
-    if (p.base !== s) return { title, sub: `내 가게 · 인컴 +${info.income}/초 · 체력 ${Math.ceil(state.stores[s].hp)}/${info.hp}`, mark, options: [] }
+    const fix = repairOption(game, STORE_JOB + s, state.stores[s].hp, info.hp)
+    if (p.base !== s) return { title, sub: `내 가게 · 인컴 +${info.income}/초 · 체력 ${Math.ceil(state.stores[s].hp)}/${info.hp}`, mark, options: fix }
+    const workers = workerCount(state, 0)
     // 본진: 판 안 연구
     const lv = p.research.barricades
     return {
@@ -285,6 +292,15 @@ function storeMenu(game: Game, s: number): Menu {
           cmd: { kind: 'research', item: 'barricades' },
           keepOpen: true,
         },
+        {
+          label: '작업자 뽑기',
+          cost: SIM.worker.cost,
+          detail: `${workers}/${SIM.worker.limit}명 · 다친 바리게이트·건물을 알아서 찾아가 고쳐요`,
+          cmd: { kind: 'worker' },
+          disabled: workers >= SIM.worker.limit ? `작업자는 ${SIM.worker.limit}명까지예요` : undefined,
+          keepOpen: true,
+        },
+        ...fix,
       ],
     }
   }
@@ -313,8 +329,22 @@ function storeMenu(game: Game, s: number): Menu {
   }
 }
 
+/** '여기 수리' 메뉴 줄: 다쳤고 작업자가 있을 때만 */
+function repairOption(game: Game, target: number, hp: number, max: number): MenuOption[] {
+  if (hp >= max) return []
+  const n = workerCount(game.state, 0)
+  return [
+    {
+      label: '여기 수리',
+      detail: n > 0 ? `작업자 ${n}명이 먼저 이곳을 고쳐요` : '본진에서 작업자를 뽑으면 고칠 수 있어요',
+      cmd: { kind: 'repair', target },
+      disabled: n > 0 ? undefined : '작업자가 없어요 · 본진을 탭해 뽑아요',
+    },
+  ]
+}
+
 /** 병영 메뉴 (병력 뽑기) */
-function barracksMenu(b: number, hp: number, mark: MenuMark): Menu {
+function barracksMenu(game: Game, b: number, hp: number, mark: MenuMark): Menu {
   return {
     title: '병영',
     sub: `체력 ${Math.ceil(hp)}/${SIM.barracks.hp}`,
@@ -334,6 +364,7 @@ function barracksMenu(b: number, hp: number, mark: MenuMark): Menu {
         cmd: { kind: 'rally', building: b, x: 0, y: 0 },
         pickRally: b,
       },
+      ...repairOption(game, BUILDING_JOB + b, hp, SIM.barracks.hp),
     ],
   }
 }
@@ -344,9 +375,10 @@ function buildingMenu(game: Game, b: number, ring: number[] | null): Menu {
   const w = world.buildings[b]
   const st = state.buildings[b]
   const mark: MenuMark = { type: 'building', building: b, ring: ring ?? buildingRing(w.x, w.y) }
-  if (st.kind === 1) return { title: '타워', sub: `체력 ${Math.ceil(st.hp)}/${SIM.tower.hp} · 사거리 ${SIM.tower.range}m`, mark, options: [] }
+  if (st.kind === 1)
+    return { title: '타워', sub: `체력 ${Math.ceil(st.hp)}/${SIM.tower.hp} · 사거리 ${SIM.tower.range}m`, mark, options: repairOption(game, BUILDING_JOB + b, st.hp, SIM.tower.hp) }
   if (st.kind === 3) return { title: '무너진 건물', sub: '타워·병영이 부서진 자리라 다시 지을 수 없어요', mark, options: [] }
-  if (st.kind === 2) return barracksMenu(b, st.hp, mark)
+  if (st.kind === 2) return barracksMenu(game, b, st.hp, mark)
   // 건물 가까이 가야 지을 수 있다
   const far = inBuildRange(world, state.players[0], b) ? undefined : `건물 ${SIM.player.buildRange}m 안으로 가야 지을 수 있어요`
   return {
@@ -469,7 +501,10 @@ export const usePlay = create<PlayStore>((set, get) => {
             title: '바리게이트',
             sub: `체력 ${Math.ceil(b.hp)}/${b.maxHp}`,
             mark: { type: 'barricade', ends: [b.x1, b.y1, b.x2, b.y2], remove: true },
-            options: [{ label: '철거', detail: `${Math.floor(SIM.barricade.cost * SIM.barricade.refund)} 돌려받아요`, cmd: { kind: 'demolish', barricade: bar }, danger: true }],
+            options: [
+              ...repairOption(game, bar, b.hp, b.maxHp),
+              { label: '철거', detail: `${Math.floor(SIM.barricade.cost * SIM.barricade.refund)} 돌려받아요`, cmd: { kind: 'demolish', barricade: bar }, danger: true },
+            ],
           },
         })
       }
@@ -514,11 +549,12 @@ export const usePlay = create<PlayStore>((set, get) => {
       if (!queue(option.cmd, short ? `돈이 모자라요 (${option.label} ${option.cost})` : '지금은 할 수 없어요')) return
       const cmd = option.cmd
       if (cmd.kind === 'demolish') say(`바리게이트 철거 (${Math.floor(SIM.barricade.cost * SIM.barricade.refund)} 돌려받음)`)
+      else if (cmd.kind === 'repair') say('작업자가 고치러 가요')
       else if (cmd.kind === 'capture') say(`점령 시작: ${SIM.player.captureSeconds}초 동안 가게 가까이 있어요`)
       if (cmd.kind === 'barracks') {
         // 지은 병영은 바로 병력 메뉴로
         const menu = get().menu
-        if (menu) set({ menu: barracksMenu(cmd.building, SIM.barracks.hp, menu.mark) })
+        if (menu) set({ menu: barracksMenu(game, cmd.building, SIM.barracks.hp, menu.mark) })
         return
       }
       if (!option.keepOpen) set({ menu: null })
@@ -602,6 +638,7 @@ export const usePlay = create<PlayStore>((set, get) => {
           // 보간용으로 틱 직전 위치를 적어 둔다
           for (const m of state.monsters) prevXY.set(m, { x: m.x, y: m.y })
           for (const t of state.troops) prevXY.set(t, { x: t.x, y: t.y })
+          for (const w of state.workers) prevXY.set(w, { x: w.x, y: w.y })
           for (const p of state.players) prevXY.set(p, { x: p.x, y: p.y })
           const cmds = pending.map((c) => ({ ...c, tick: state.tick }))
           pending = []

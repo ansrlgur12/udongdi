@@ -14,6 +14,7 @@ import {
   SIM,
   simulate,
   step,
+  workerCount,
   type Game,
 } from '@udongdi/shared/sim'
 import { buildNav } from '../../../../shared/sim/nav'
@@ -323,6 +324,51 @@ describe('판 계산 엔진', () => {
     for (let i = 0; i < s.monsters.length; i++)
       for (let j = i + 1; j < s.monsters.length; j++) minD = Math.min(minD, Math.sqrt((s.monsters[i].x - s.monsters[j].x) ** 2 + (s.monsters[i].y - s.monsters[j].y) ** 2))
     expect(minD).toBeGreaterThan(SIM.monster.spacing * 0.6)
+  })
+
+  it('작업자: 본진에서 뽑고, 다친 바리게이트를 알아서 찾아가 고치고, 직접 보낸 곳을 먼저 고친다', () => {
+    const game = createGame(world, { seed: 1 })
+    const s = game.state
+    const p = s.players[0]
+    expect(applyCommand(game, { tick: 0, player: 0, kind: 'worker' })).toBe(false)
+    applyCommand(game, { tick: 0, player: 0, kind: 'capture', store: 0 })
+    runUntil(game, () => p.base >= 0)
+    p.money = 10_000
+    expect(applyCommand(game, { tick: s.tick, player: 0, kind: 'worker' })).toBe(true)
+    expect(workerCount(s, 0)).toBe(1)
+    // 바리게이트 둘: 하나는 가깝고 하나는 멀다
+    expect(applyCommand(game, { tick: s.tick, player: 0, kind: 'barricade', x1: 60, y1: 30, x2: 80, y2: 30 })).toBe(true)
+    expect(applyCommand(game, { tick: s.tick, player: 0, kind: 'barricade', x1: 150, y1: -40, x2: 150, y2: -20 })).toBe(true)
+    // 회복은 막아 두고 둘 다 깎는다
+    for (const b of s.barricades) {
+      b.hp = 100
+      b.calm = -1e9
+    }
+    runUntil(game, () => s.barricades[0].hp >= s.barricades[0].maxHp, 1500)
+    expect(s.barricades[0].hp).toBe(s.barricades[0].maxHp)
+    // 먼 바리게이트를 다시 깎고 가까운 것도 깎은 뒤, 먼 것으로 직접 보낸다
+    s.barricades[0].hp = 100
+    s.barricades[1].hp = 100
+    expect(applyCommand(game, { tick: s.tick, player: 0, kind: 'repair', target: 1 })).toBe(true)
+    runUntil(game, () => s.barricades[1].hp >= s.barricades[1].maxHp, 2000)
+    expect(s.barricades[1].hp).toBe(s.barricades[1].maxHp)
+    expect(s.barricades[0].hp).toBeLessThan(s.barricades[0].maxHp)
+    // 그다음엔 알아서 가까운 것을 고친다
+    runUntil(game, () => s.barricades[0].hp >= s.barricades[0].maxHp, 2000)
+    expect(s.barricades[0].hp).toBe(s.barricades[0].maxHp)
+    // 한도
+    while (workerCount(s, 0) < SIM.worker.limit) applyCommand(game, { tick: s.tick, player: 0, kind: 'worker' })
+    expect(applyCommand(game, { tick: s.tick, player: 0, kind: 'worker' })).toBe(false)
+    // 몬스터에게 맞으면 쓰러진다
+    const w = s.workers[0]
+    w.hp = 1
+    s.monsters.push({ x: w.x + 1, y: w.y, hp: 1e9, cooldown: 0, boss: 0 })
+    p.alive = false
+    s.phase = 'wave'
+    s.toSpawn = 0
+    s.bossPending = 0
+    runUntil(game, () => workerCount(s, 0) < SIM.worker.limit, 600)
+    expect(workerCount(s, 0)).toBeLessThan(SIM.worker.limit)
   })
 
   it('같은 시드와 명령 기록이면 몇 번을 돌려도 마지막 해시가 같다', () => {

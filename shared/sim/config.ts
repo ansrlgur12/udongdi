@@ -59,6 +59,8 @@ export const SIM = {
   barracks: { cost: 100, hp: 600 },
   /** [제안] 사거리는 보스(30)보다 길게 35 (보스가 바깥에서 병력만 골라 쏘지 못하게) */
   troop: { cost: 30, hp: 60, damage: 10, cooldown: 1, range: 35, buildSeconds: 5, speed: 10 },
+  /** 작업자: 본진에서 뽑는다. 다친 바리게이트·타워·병영·가게를 찾아가 고친다 (기획서 40원, 초당 20). 나머지는 [제안] */
+  worker: { cost: 40, repairPerSecond: 20, hp: 40, speed: 10, reach: 4, limit: 4 },
   /** 본진을 고르면 무료로 받는 병력 */
   freeTroops: 1,
 

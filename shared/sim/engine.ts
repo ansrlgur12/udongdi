@@ -100,6 +100,21 @@ export interface TroopState {
   home: number
 }
 
+/** 작업자가 고칠 것: 바리게이트 번호, 가게는 STORE_JOB + 번호, 일반 건물(타워·병영)은 BUILDING_JOB + 번호 */
+export const STORE_JOB = 1_000_000
+export const BUILDING_JOB = 2_000_000
+
+export interface WorkerState {
+  owner: number
+  x: number
+  y: number
+  hp: number
+  /** 지금 고치러 가는 것 (없으면 -1) */
+  job: number
+  /** 플레이어가 '여기 수리'로 보낸 곳 (다 고치면 -1로 돌아가 다시 알아서 찾는다) */
+  order: number
+}
+
 export interface GameState {
   tick: number
   rng: number
@@ -123,6 +138,7 @@ export interface GameState {
   barricades: BarricadeState[]
   monsters: MonsterState[]
   troops: TroopState[]
+  workers: WorkerState[]
   /** 잡은 몬스터 (기록용) */
   kills: number
   /** 웨이브 물량 배수 (혼자 1, 둘이면 2) */
@@ -146,6 +162,8 @@ export type Command =
   | { tick: number; player: number; kind: 'troop'; building: number }
   | { tick: number; player: number; kind: 'rally'; building: number; x: number; y: number }
   | { tick: number; player: number; kind: 'research'; item: ResearchItem }
+  | { tick: number; player: number; kind: 'worker' }
+  | { tick: number; player: number; kind: 'repair'; target: number }
 
 export const DT = 1 / SIM.tickHz
 
@@ -203,6 +221,7 @@ export function createGame(world: World, opts: { seed: number; mode?: Mode; play
     barricades: [],
     monsters: [],
     troops: [],
+    workers: [],
     kills: 0,
     crowd: n,
     lastWave: opts.lastWave ?? SIM.waveModeWaves,
@@ -350,16 +369,65 @@ export function applyCommand(game: Game, cmd: Command): boolean {
       p.research.barricades++
       return true
     }
+    case 'worker': {
+      if (p.base < 0 || state.stores[p.base].owner !== cmd.player || p.money < SIM.worker.cost) return false
+      if (workerCount(state, cmd.player) >= SIM.worker.limit) return false
+      p.money -= SIM.worker.cost
+      const door = storeDoor(world, p.base)
+      state.workers.push({ owner: cmd.player, x: door.x, y: door.y, hp: SIM.worker.hp, job: -1, order: -1 })
+      return true
+    }
+    case 'repair': {
+      if (!Number.isInteger(cmd.target) || !needsRepair(game, cmd.player, cmd.target)) return false
+      let sent = false
+      for (const w of state.workers)
+        if (w.owner === cmd.player && w.hp > 0) {
+          w.order = cmd.target
+          w.job = cmd.target
+          sent = true
+        }
+      return sent
+    }
   }
 }
 
-/** 가게 앞 (가게에서 가장 가까운 길 위 점): 점령하러 걸어가는 곳 */
+export function workerCount(state: GameState, player: number): number {
+  let n = 0
+  for (const w of state.workers) if (w.owner === player && w.hp > 0) n++
+  return n
+}
+
+/** 고칠 것의 체력과 최대 체력 (내 것이 아니거나 없으면 null) */
+export function repairHp(game: Game, player: number, job: number): { hp: number; max: number } | null {
+  const { state, world } = game
+  if (job >= BUILDING_JOB) {
+    const b = state.buildings[job - BUILDING_JOB]
+    if (!b || b.owner !== player || (b.kind !== 1 && b.kind !== 2)) return null
+    return { hp: b.hp, max: b.kind === 1 ? SIM.tower.hp : SIM.barracks.hp }
+  }
+  if (job >= STORE_JOB) {
+    const s = state.stores[job - STORE_JOB]
+    if (!s || s.owner !== player) return null
+    return { hp: s.hp, max: SIM.stores[world.stores[job - STORE_JOB].kind].hp }
+  }
+  const b = state.barricades[job]
+  if (!b || !b.alive || b.owner !== player) return null
+  return { hp: b.hp, max: b.maxHp }
+}
+
+function needsRepair(game: Game, player: number, job: number): boolean {
+  if (job < 0) return false
+  const r = repairHp(game, player, job)
+  return !!r && r.hp < r.max
+}
+
 /** 이 가게를 점령하는 값: 첫 점령(본진)과 잃은 가게 되찾기는 공짜 */
 export function captureCost(world: World, state: GameState, player: number, store: number): number {
   if (state.players[player].base < 0 || state.stores[store].lost === player) return 0
   return SIM.stores[world.stores[store].kind].captureCost
 }
 
+/** 가게 앞 (가게에서 가장 가까운 길 위 점): 점령하러 걸어가는 곳 */
 export function storeDoor(world: World, s: number): Point {
   const a = world.stores[s].access
   const out = { x: 0, y: 0 }
@@ -390,6 +458,7 @@ export function step(game: Game, commands: Command[] = []): void {
   moveMonsters(game)
   structuresAct(game)
   troopsAct(game)
+  workersAct(game)
   cleanup(game)
   state.tick++
 }
@@ -812,7 +881,7 @@ function moveMonsters(game: Game) {
   const bar = cache.bar
   // 때릴 수 있는 유닛 위치
   const unitXY: number[] = []
-  const unitRef: Array<{ kind: 'player' | 'troop'; i: number }> = []
+  const unitRef: UnitRef[] = []
   state.players.forEach((p, i) => {
     if (!p.alive) return
     unitXY.push(p.x, p.y)
@@ -821,6 +890,10 @@ function moveMonsters(game: Game) {
   state.troops.forEach((t, i) => {
     unitXY.push(t.x, t.y)
     unitRef.push({ kind: 'troop', i })
+  })
+  state.workers.forEach((w, i) => {
+    unitXY.push(w.x, w.y)
+    unitRef.push({ kind: 'worker', i })
   })
   const reach2 = SIM.monster.reach * SIM.monster.reach
   crowdBuckets(game)
@@ -1007,7 +1080,7 @@ function separate(game: Game) {
   }
 }
 
-function bossShoot(game: Game, m: MonsterState, range: number, unitXY: number[], unitRef: Array<{ kind: 'player' | 'troop'; i: number }>): boolean {
+function bossShoot(game: Game, m: MonsterState, range: number, unitXY: number[], unitRef: UnitRef[]): boolean {
   const { state, world } = game
   const r2 = range * range
   let best = r2
@@ -1054,10 +1127,19 @@ function bossShoot(game: Game, m: MonsterState, range: number, unitXY: number[],
   return true
 }
 
-function damageUnit(game: Game, ref: { kind: 'player' | 'troop'; i: number }, damage: number) {
+interface UnitRef {
+  kind: 'player' | 'troop' | 'worker'
+  i: number
+}
+
+function damageUnit(game: Game, ref: UnitRef, damage: number) {
   const { state } = game
   if (ref.kind === 'troop') {
     state.troops[ref.i].hp -= damage
+    return
+  }
+  if (ref.kind === 'worker') {
+    state.workers[ref.i].hp -= damage
     return
   }
   const p = state.players[ref.i]
@@ -1196,9 +1278,142 @@ function troopHome(game: Game, t: TroopState): Point | null {
   return world.stores[store] ? storeDoor(world, store) : null
 }
 
-/** 쓰러진 몬스터·병력 치우기 (순서를 지키며) */
+/**
+ * 작업자: '여기 수리'로 보낸 곳 → 고치던 것 → 가장 가까운 다친 것(걸어갈 수 있는 것) 순서로 가서 고친다.
+ * 고칠 게 없으면 본진 앞에서 기다린다. 몬스터에게 맞으면 쓰러진다 (바리게이트 밖으로 나가면 위험)
+ */
+function workersAct(game: Game) {
+  const { state, world } = game
+  for (const w of state.workers) {
+    if (w.hp <= 0) continue
+    if (w.order >= 0 && !needsRepair(game, w.owner, w.order)) w.order = -1
+    if (w.order >= 0) w.job = w.order
+    if (!needsRepair(game, w.owner, w.job)) w.job = pickJob(game, w)
+    const speed = SIM.worker.speed * DT
+    if (w.job < 0) {
+      const base = state.players[w.owner].base
+      if (base < 0) continue
+      const home = storeDoor(world, base)
+      if (dist2(w.x, w.y, home.x, home.y) > 4) walkStep(game, w, home, speed)
+      continue
+    }
+    const at = jobSpot(game, w, w.job)
+    if (at.reached) {
+      const r = repairHp(game, w.owner, w.job)!
+      const hp = Math.min(r.max, r.hp + SIM.worker.repairPerSecond * DT)
+      setRepairHp(game, w.job, hp)
+      continue
+    }
+    // 갈 수 없게 됐으면(바리게이트에 막힘) 내려놓고 다음 틱에 다른 걸 찾는다
+    if (walkStep(game, w, at, speed) === false) {
+      if (w.order === w.job) w.order = -1
+      w.job = -1
+    }
+  }
+}
+
+/** 가장 가까운 다친 것 중 걸어갈 수 있는 것 (없으면 -1). 다른 작업자가 고치는 것도 같이 고친다 */
+function pickJob(game: Game, w: WorkerState): number {
+  const { state, world } = game
+  const cand: Array<{ job: number; d: number }> = []
+  state.barricades.forEach((b, i) => {
+    if (b.alive && b.owner === w.owner && b.hp < b.maxHp) {
+      const d = distToSeg(w.x, w.y, b.x1, b.y1, b.x2, b.y2)
+      cand.push({ job: i, d: d * d })
+    }
+  })
+  state.stores.forEach((s, i) => {
+    if (s.owner === w.owner && s.hp < SIM.stores[world.stores[i].kind].hp) cand.push({ job: STORE_JOB + i, d: dist2(w.x, w.y, world.stores[i].x, world.stores[i].y) })
+  })
+  state.buildings.forEach((b, i) => {
+    if (b.owner === w.owner && needsRepair(game, w.owner, BUILDING_JOB + i)) cand.push({ job: BUILDING_JOB + i, d: dist2(w.x, w.y, world.buildings[i].x, world.buildings[i].y) })
+  })
+  cand.sort((a, b) => a.d - b.d || a.job - b.job)
+  for (const c of cand) {
+    const at = jobSpot(game, w, c.job)
+    if (at.reached || canWalk(game, w, at.x, at.y)) return c.job
+  }
+  return -1
+}
+
+/** 고치러 갈 자리와, 이미 닿았는지 */
+function jobSpot(game: Game, w: Point, job: number): Point & { reached: boolean } {
+  const { state, world } = game
+  const reach = SIM.worker.reach
+  if (job < STORE_JOB) {
+    // 바리게이트: 선에서 가장 가까운 점의, 작업자 쪽으로 조금 떨어진 곳
+    const b = state.barricades[job]
+    const dx = b.x2 - b.x1
+    const dy = b.y2 - b.y1
+    const l2 = dx * dx + dy * dy
+    let t = l2 > 0 ? ((w.x - b.x1) * dx + (w.y - b.y1) * dy) / l2 : 0
+    t = t < 0 ? 0 : t > 1 ? 1 : t
+    const qx = b.x1 + dx * t
+    const qy = b.y1 + dy * t
+    const ox = w.x - qx
+    const oy = w.y - qy
+    const d = Math.sqrt(ox * ox + oy * oy)
+    if (d <= reach) return { x: w.x, y: w.y, reached: true }
+    const l = Math.sqrt(l2)
+    // 선의 법선 중 작업자 쪽
+    let nx = l > 0 ? -dy / l : 1
+    let ny = l > 0 ? dx / l : 0
+    if (nx * ox + ny * oy < 0) {
+      nx = -nx
+      ny = -ny
+    }
+    // 3m 떨어지면 바리게이트 칸(선에서 1.5m 안)에 걸리지 않는다. 건물 칸이면 가까운 열린 칸으로
+    const spot = { x: qx + nx * 3, y: qy + ny * 3 }
+    const open = nearestOpen(world.nav, world.nav.solid, game.cache.bar, spot.x, spot.y, 3)
+    if (open >= 0 && open !== cellOf(world.nav, spot.x, spot.y)) cellCenter(world.nav, open, spot)
+    return { ...spot, reached: false }
+  }
+  const store = job < BUILDING_JOB
+  const i = store ? job - STORE_JOB : job - BUILDING_JOB
+  const ring = store ? (world.stores[i].building?.ring ?? null) : world.buildings[i].ring
+  if (ring === null) {
+    const door = store ? storeDoor(world, i) : buildingDoor(world, i)
+    return { x: door.x, y: door.y, reached: dist2(w.x, w.y, door.x, door.y) <= reach * reach }
+  }
+  if (distToRing(ring, w.x, w.y) <= reach) return { x: w.x, y: w.y, reached: true }
+  // 벽에서 작업자 쪽으로 가장 가까운 점의 조금 바깥 (건물·바리게이트 칸이면 가까운 열린 칸)
+  let qx = ring[0]
+  let qy = ring[1]
+  let best = Infinity
+  for (let k = 0, j = ring.length - 2; k < ring.length; j = k, k += 2) {
+    const ax = ring[j]
+    const ay = ring[j + 1]
+    const dx = ring[k] - ax
+    const dy = ring[k + 1] - ay
+    const l2 = dx * dx + dy * dy
+    let t = l2 > 0 ? ((w.x - ax) * dx + (w.y - ay) * dy) / l2 : 0
+    t = t < 0 ? 0 : t > 1 ? 1 : t
+    const d = dist2(w.x, w.y, ax + dx * t, ay + dy * t)
+    if (d < best) {
+      best = d
+      qx = ax + dx * t
+      qy = ay + dy * t
+    }
+  }
+  const l = Math.sqrt(best)
+  const spot = { x: qx + ((w.x - qx) / l) * 2.5, y: qy + ((w.y - qy) / l) * 2.5 }
+  const nav = world.nav
+  const open = nearestOpen(nav, nav.solid, game.cache.bar, spot.x, spot.y, 4)
+  if (open >= 0 && open !== cellOf(nav, spot.x, spot.y)) cellCenter(nav, open, spot)
+  return { ...spot, reached: false }
+}
+
+function setRepairHp(game: Game, job: number, hp: number) {
+  const { state } = game
+  if (job >= BUILDING_JOB) state.buildings[job - BUILDING_JOB].hp = hp
+  else if (job >= STORE_JOB) state.stores[job - STORE_JOB].hp = hp
+  else state.barricades[job].hp = hp
+}
+
+/** 쓰러진 몬스터·병력·작업자 치우기 (순서를 지키며) */
 function cleanup(game: Game) {
   const { state } = game
+  if (state.workers.some((w) => w.hp <= 0)) state.workers = state.workers.filter((w) => w.hp > 0)
   if (state.monsters.some((m) => m.hp <= 0)) state.monsters = state.monsters.filter((m) => m.hp > 0)
   if (state.troops.some((t) => t.hp <= 0)) state.troops = state.troops.filter((t) => t.hp > 0)
 }
