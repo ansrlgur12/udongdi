@@ -233,6 +233,8 @@ export const usePlay = create<PlayStore>((set, get) => {
       set({ status: 'loading', error: undefined, world: null, game: null, snap: null, tool: 'walk', selected: -1, speed: 1, toast: null, confirm: null })
       try {
         const map = await fetchDefenseMap(center, { kakao: false })
+        // 3단계 전 서버는 건물 목록(buildings)을 보내지 않는다
+        if (!Array.isArray(map.buildings)) throw new Error('서버가 예전 버전이에요. 서버를 업데이트해 주세요 (git pull, pm2 restart udongdi)')
         const world = buildWorld(map)
         if (world.stores.length === 0) throw new Error('이 동네에는 점령할 편의점·마트가 없어요. 다른 곳을 골라 주세요')
         const game = newGame(world)
