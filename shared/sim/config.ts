@@ -20,6 +20,8 @@ export const SIM = {
     /** [제안] 몬스터에게 맞는 체력 */
     hp: 100,
     captureSeconds: 3,
+    /** [제안] 가게(가운데 점)에서 이 거리(m) 안이면 점령할 수 있다. 길과 떨어진 가게도 점령되게 */
+    captureRange: 50,
   },
 
   stores: {

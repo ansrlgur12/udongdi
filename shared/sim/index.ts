@@ -5,6 +5,7 @@ export {
   applyCommand,
   barricadeEnds,
   createGame,
+  inCaptureRange,
   loadGame,
   step,
   DT,

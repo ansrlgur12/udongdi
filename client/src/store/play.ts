@@ -1,11 +1,12 @@
 import { create } from 'zustand'
-import type { LatLng } from '@udongdi/shared/types'
+import type { LatLng, StoreKind } from '@udongdi/shared/types'
 import {
   applyCommand,
   barricadeEnds,
   buildWorld,
   createGame,
   DT,
+  inCaptureRange,
   nearestPos,
   posXY,
   SIM,
@@ -20,15 +21,18 @@ import { buildingRing, buildingUnder, insideRing } from '../map/buildingOutline'
 
 /**
  * 4단계 첫 플레이판: 고른 동네에서 한 판을 돌린다.
- * 판 계산은 shared/sim이 하고, 여기는 화면에서 받은 탭을 명령(Command)으로 바꿔 넣고, 틱을 돌리고, 화면에 보일 값을 꺼낸다.
+ * 판 계산은 shared/sim이 하고, 여기는 화면 입력(조이스틱, 탭)을 명령(Command)으로 바꿔 넣고, 틱을 돌리고, 화면에 보일 값을 꺼낸다.
+ *  - 조이스틱: 캐릭터가 길을 따라 그 방향으로 간다 (steer 명령)
+ *  - 탭: 탭한 것(가게·건물·바리게이트·길)에 할 수 있는 일을 화면 가운데 메뉴로 띄운다. 고르면 그때 명령을 넣는다
  * 범위: 본진 점령(첫 가게만), 인컴, 바리게이트 짓기·철거, 타워·병영, 병력, 10웨이브까지. 추가 점령·작업자·연구·보스·저장은 없다.
  */
 
 /** 4단계 첫 플레이판은 10웨이브까지, 보스 없이 */
 export const PLAY_LAST_WAVE = 10
 
-export type Tool = 'walk' | 'barricade' | 'tower' | 'barracks'
 export type Speed = 1 | 2 | 4
+
+export const KIND_LABEL: Record<StoreKind, string> = { small: '편의점', mid: '마트', big: '대형마트' }
 
 /** 패널에 보일 값 (몇 번에 한 번만 바꾼다) */
 export interface PlaySnapshot {
@@ -46,23 +50,44 @@ export interface PlaySnapshot {
   playerHp: number
   /** 점령 중이면 가게 이름과 진행 (0~1) */
   capturing: { name: string; progress: number } | null
-  /** 고른 병영의 대기 병력 */
+  /** 메뉴로 연 병영의 대기 병력 */
   queue: number
   troops: number
 }
 
-/** 확인 창에 올린 일 (짓기·철거·점령). 탭하면 바로 하지 않고 여기 올려 "짓기"를 눌러야 한다 */
-export interface Plan {
+/** 화면에서 만드는 명령 (틱·플레이어는 넣을 때 붙인다) */
+export type CommandBody = Command extends infer C ? (C extends Command ? Omit<C, 'tick' | 'player'> : never) : never
+
+/** 메뉴 한 줄 */
+export interface MenuOption {
+  label: string
+  /** 드는 돈 (돈이 모자라면 흐리게) */
+  cost?: number
+  /** 아래 작은 설명 */
+  detail?: string
   cmd: CommandBody
-  /** 확인 창 글 */
+  /** 고를 수 없는 이유 (있으면 흐리게, 누르면 이유를 알린다) */
+  disabled?: string
+  /** 빨간 버튼 (철거) */
+  danger?: boolean
+  /** 고른 뒤에도 메뉴를 닫지 않는다 (병력 여러 명 뽑기) */
+  keepOpen?: boolean
+}
+
+/** 지도에 미리 보여 줄 자리 */
+export type MenuMark =
+  | { type: 'barricade'; ends: [number, number, number, number]; remove: boolean }
+  | { type: 'building'; building: number; ring: number[] | null }
+  | { type: 'store'; store: number }
+
+/** 탭한 것에 할 수 있는 일 (화면 가운데에 뜬다) */
+export interface Menu {
   title: string
-  /** 확인 버튼 글 */
-  action: string
-  /** 지도에 미리 보여 줄 자리 */
-  mark:
-    | { type: 'barricade'; ends: [number, number, number, number]; remove: boolean }
-    | { type: 'tower' | 'barracks'; building: number; ring: number[] | null }
-    | { type: 'store'; store: number }
+  sub?: string
+  mark: MenuMark
+  options: MenuOption[]
+  /** 병영 메뉴면 그 건물 (대기 병력을 보여 준다) */
+  barracks?: number
 }
 
 interface PlayStore {
@@ -74,25 +99,20 @@ interface PlayStore {
   snap: PlaySnapshot | null
   /** 가게 주인·바리게이트·타워·병영이 바뀔 때마다 1씩 (3D 구조물을 다시 그린다) */
   version: number
-  tool: Tool
-  /** 고른 병영 (일반 건물 번호, 없으면 -1) */
-  selected: number
   speed: Speed
   toast: { text: string; id: number } | null
-  /** 확인을 기다리는 일 */
-  confirm: Plan | null
+  menu: Menu | null
 
   start: (center: LatLng) => Promise<void>
   restart: () => void
   quit: () => void
-  setTool: (tool: Tool) => void
-  /** 땅 위 (x, y) 탭: 지금 도구에 맞는 명령으로 */
+  /** 땅 위 (x, y) 탭: 그곳에 할 수 있는 일을 메뉴로 */
   tapGround: (x: number, y: number) => void
-  /** 확인 창 "짓기"/"취소" */
-  confirmPlan: () => void
-  cancelPlan: () => void
-  trainTroop: () => void
-  deselect: () => void
+  /** 메뉴에서 고르기 / 닫기 */
+  choose: (option: MenuOption) => void
+  closeMenu: () => void
+  /** 조이스틱 방향 (로컬 좌표 x 동쪽, y 북쪽. 길이 0이면 선다) */
+  steer: (x: number, y: number) => void
   nextSpeed: () => void
   /** 매 프레임: 시간만큼 틱을 돌린다. 틱 사이 보간 비율(0~1)을 돌려준다 */
   frame: (delta: number) => number
@@ -101,17 +121,14 @@ interface PlayStore {
 /** 그리기용: 틱 직전 위치 (보간). 판 상태에 넣지 않는다 (해시가 바뀌면 안 되니까) */
 export const prevXY = new WeakMap<object, { x: number; y: number }>()
 
-/** 탭을 가게·건물·바리게이트로 보는 거리 (m) */
-const STORE_TAP_M = 40
-const BUILDING_TAP_M = 25
+/** 탭을 가게·건물·바리게이트·길로 보는 거리 (m) */
+const STORE_TAP_M = 30
+const BUILDING_TAP_M = 20
 const BARRICADE_TAP_M = 15
-const ROAD_TAP_M = 40
+const ROAD_TAP_M = 30
 /** 한 프레임에 돌리는 최대 틱 (폰이 잠깐 멈췄다 돌아와도 몰아서 많이 돌리지 않게) */
 const MAX_STEPS_PER_FRAME = 8
 const SNAP_EVERY_S = 0.2
-
-/** 화면에서 만드는 명령 (틱·플레이어는 넣을 때 붙인다) */
-export type CommandBody = Command extends infer C ? (C extends Command ? Omit<C, 'tick' | 'player'> : never) : never
 
 let acc = 0
 let snapAcc = 0
@@ -121,6 +138,8 @@ let log: Command[] = []
 let lastSig = ''
 let seed = 1
 let toastId = 0
+/** 마지막으로 넣은 조이스틱 방향 (조금 바뀐 건 다시 넣지 않는다) */
+let lastSteer = { x: 0, y: 0 }
 const xy = { x: 0, y: 0 }
 
 function newGame(world: World): Game {
@@ -130,6 +149,7 @@ function newGame(world: World): Game {
   pending = []
   log = []
   lastSig = ''
+  lastSteer = { x: 0, y: 0 }
   return createGame(world, { seed, mode: 'wave', lastWave: PLAY_LAST_WAVE, bosses: false })
 }
 
@@ -146,7 +166,7 @@ function structureSig(state: GameState): string {
   return s
 }
 
-function snapshot(game: Game, selected: number): PlaySnapshot {
+function snapshot(game: Game, barracks: number): PlaySnapshot {
   const { state, world } = game
   const p = state.players[0]
   let income = 0
@@ -168,7 +188,7 @@ function snapshot(game: Game, selected: number): PlaySnapshot {
     baseMax: base ? SIM.stores[base.kind].hp : 1,
     playerHp: Math.max(0, Math.ceil(p.hp)),
     capturing: p.capturing >= 0 ? { name: world.stores[p.capturing].name, progress: Math.min(1, p.captureTime / SIM.player.captureSeconds) } : null,
-    queue: selected >= 0 ? state.buildings[selected].queue : 0,
+    queue: barracks >= 0 ? state.buildings[barracks].queue : 0,
     troops: state.troops.length,
   }
 }
@@ -188,12 +208,79 @@ function nearestIndex<T extends { x: number; y: number }>(list: T[], x: number, 
   return best
 }
 
-/** 가게 탭: 건물 윤곽 안이면 그 가게, 아니면 가게 점에서 가까운 것 */
-function storeAt(world: World, x: number, y: number): number {
-  const inside = world.stores.findIndex((s) => s.building && insideRing(s.building.ring, x, y))
-  return inside >= 0 ? inside : nearestIndex(world.stores, x, y, STORE_TAP_M)
+/** 가게 윤곽 (없으면 가게 점 둘레 네모) */
+export function storeRing(world: World, s: number): number[] {
+  const st = world.stores[s]
+  if (st.building) return st.building.ring
+  const r = 8
+  return [st.x - r, st.y - r, st.x + r, st.y - r, st.x + r, st.y + r, st.x - r, st.y + r]
 }
 
+/** 가게 메뉴 */
+function storeMenu(game: Game, s: number): Menu {
+  const { world, state } = game
+  const store = world.stores[s]
+  const p = state.players[0]
+  const info = SIM.stores[store.kind]
+  const mark: MenuMark = { type: 'store', store: s }
+  const title = `${KIND_LABEL[store.kind]} · ${store.name}`
+  if (state.stores[s].owner === 0) return { title, sub: `내 ${p.base === s ? '본진' : '가게'} · 인컴 +${info.income}/초`, mark, options: [] }
+  let disabled: string | undefined
+  if (p.base >= 0) disabled = '추가 점령은 다음 버전에서 열려요'
+  else if (p.capturing === s) disabled = '점령하는 중이에요'
+  else if (!inCaptureRange(world, p, s)) disabled = `가게 ${SIM.player.captureRange}m 안으로 가야 점령할 수 있어요`
+  return {
+    title,
+    sub: `점령하면 인컴 +${info.income}/초 · 체력 ${info.hp}`,
+    mark,
+    options: [
+      {
+        label: p.base < 0 ? '본진으로 점령 (무료)' : '점령',
+        detail: disabled ?? `${SIM.player.captureSeconds}초 동안 가게 가까이 있으면 내 것`,
+        cmd: { kind: 'capture', store: s },
+        disabled,
+      },
+    ],
+  }
+}
+
+/** 병영 메뉴 (병력 뽑기) */
+function barracksMenu(b: number, hp: number, mark: MenuMark): Menu {
+  return {
+    title: '병영',
+    sub: `체력 ${Math.ceil(hp)}/${SIM.barracks.hp}`,
+    mark,
+    barracks: b,
+    options: [
+      {
+        label: '병력 뽑기',
+        cost: SIM.troop.cost,
+        detail: `${SIM.troop.buildSeconds}초마다 1명 · 사거리 ${SIM.troop.range}m`,
+        cmd: { kind: 'troop', building: b },
+        keepOpen: true,
+      },
+    ],
+  }
+}
+
+/** 일반 건물 메뉴 (빈 건물이면 타워·병영, 내 병영이면 병력) */
+function buildingMenu(game: Game, b: number, ring: number[] | null): Menu {
+  const { world, state } = game
+  const w = world.buildings[b]
+  const st = state.buildings[b]
+  const mark: MenuMark = { type: 'building', building: b, ring: ring ?? buildingRing(w.x, w.y) }
+  if (st.kind === 1) return { title: '타워', sub: `체력 ${Math.ceil(st.hp)}/${SIM.tower.hp} · 사거리 ${SIM.tower.range}m`, mark, options: [] }
+  if (st.kind === 2) return barracksMenu(b, st.hp, mark)
+  return {
+    title: '건물',
+    sub: '타워나 병영으로 바꿀 수 있어요',
+    mark,
+    options: [
+      { label: '타워', cost: SIM.tower.cost, detail: `사거리 ${SIM.tower.range}m · ${SIM.tower.cooldown}초마다 ${SIM.tower.damage}`, cmd: { kind: 'tower', building: b } },
+      { label: '병영', cost: SIM.barracks.cost, detail: `병력(${SIM.troop.cost})을 뽑아요`, cmd: { kind: 'barracks', building: b } },
+    ],
+  }
+}
 
 export const usePlay = create<PlayStore>((set, get) => {
   const say = (text: string) => set({ toast: { text, id: ++toastId } })
@@ -223,14 +310,12 @@ export const usePlay = create<PlayStore>((set, get) => {
     game: null,
     snap: null,
     version: 0,
-    tool: 'walk',
-    selected: -1,
     speed: 1,
     toast: null,
-    confirm: null,
+    menu: null,
 
     async start(center) {
-      set({ status: 'loading', error: undefined, world: null, game: null, snap: null, tool: 'walk', selected: -1, speed: 1, toast: null, confirm: null })
+      set({ status: 'loading', error: undefined, world: null, game: null, snap: null, speed: 1, toast: null, menu: null })
       try {
         const map = await fetchDefenseMap(center, { kakao: false })
         // 3단계 전 서버는 건물 목록(buildings)을 보내지 않는다
@@ -248,114 +333,99 @@ export const usePlay = create<PlayStore>((set, get) => {
       const world = get().world
       if (!world) return
       const game = newGame(world)
-      set({ game, snap: snapshot(game, -1), version: get().version + 1, tool: 'walk', selected: -1, toast: null, confirm: null })
+      set({ game, snap: snapshot(game, -1), version: get().version + 1, toast: null, menu: null })
     },
 
-    quit: () => set({ status: 'idle', world: null, game: null, snap: null, selected: -1, toast: null, confirm: null }),
-
-    setTool: (tool) => set({ tool, selected: -1, confirm: null }),
+    quit: () => set({ status: 'idle', world: null, game: null, snap: null, toast: null, menu: null }),
 
     tapGround(x, y) {
-      const { game, tool } = get()
+      const game = get().game
       if (!game) return
       const { world, state } = game
-      if (state.phase === 'won' || state.phase === 'lost') return
-      const p = state.players[0]
-      if (!p.alive) return
-      /** 확인 창에 올린다 (지금 돈으로 안 되면 이유만 보여 준다) */
-      const ask = (plan: Plan, fail: string) => {
-        if (!probe(plan.cmd)) {
-          set({ confirm: null })
-          return say(fail)
-        }
-        set({ confirm: plan })
-      }
+      if (state.phase === 'won' || state.phase === 'lost' || !state.players[0].alive) return
 
-      if (tool === 'barricade') {
-        const own = nearestIndex(state.barricades, x, y, BARRICADE_TAP_M, (i) => state.barricades[i].alive && state.barricades[i].owner === 0)
-        if (own >= 0) {
-          const b = state.barricades[own]
-          return ask(
-            { cmd: { kind: 'demolish', barricade: own }, title: `바리게이트 철거 (+${Math.floor(SIM.barricade.cost * SIM.barricade.refund)})`, action: '철거', mark: { type: 'barricade', ends: barricadeEnds(world, b.at.e, b.at.o), remove: true } },
-            '철거할 수 없어요',
-          )
-        }
-        const near = nearestPos(world, x, y, ROAD_TAP_M)
-        if (!near) return say('길 위를 탭해 주세요')
-        return ask(
-          { cmd: { kind: 'barricade', e: near.pos.e, o: near.pos.o }, title: `바리게이트 짓기 (${SIM.barricade.cost})`, action: '짓기', mark: { type: 'barricade', ends: barricadeEnds(world, near.pos.e, near.pos.o), remove: false } },
-          `돈이 모자라요 (바리게이트 ${SIM.barricade.cost})`,
-        )
+      // 1. 가게 건물 안
+      const inStore = world.stores.findIndex((s) => s.building && insideRing(s.building.ring, x, y))
+      if (inStore >= 0) return set({ menu: storeMenu(game, inStore) })
+      // 2. 일반 건물 안 (지도 타일의 실제 윤곽)
+      const under = buildingUnder(x, y)
+      if (under) {
+        const b = nearestIndex(world.buildings, under.x, under.y, 1.5)
+        if (b < 0) return say('이 건물은 쓸 수 없어요 (길에서 너무 멀어요)')
+        return set({ menu: buildingMenu(game, b, under.ring) })
       }
+      // 3. 내 바리게이트
+      const own = nearestIndex(state.barricades, x, y, BARRICADE_TAP_M, (i) => state.barricades[i].alive && state.barricades[i].owner === 0)
+      if (own >= 0) {
+        const b = state.barricades[own]
+        return set({
+          menu: {
+            title: '바리게이트',
+            sub: `체력 ${Math.ceil(b.hp)}/${b.maxHp}`,
+            mark: { type: 'barricade', ends: barricadeEnds(world, b.at.e, b.at.o), remove: true },
+            options: [{ label: '철거', detail: `${Math.floor(SIM.barricade.cost * SIM.barricade.refund)} 돌려받아요`, cmd: { kind: 'demolish', barricade: own }, danger: true }],
+          },
+        })
+      }
+      // 4. 건물 윤곽이 없는 가게: 가게 점 근처
+      const nearStore = nearestIndex(world.stores, x, y, STORE_TAP_M, (i) => !world.stores[i].building)
+      if (nearStore >= 0) return set({ menu: storeMenu(game, nearStore) })
+      // 5. 지도 타일을 아직 못 받은 건물: 길에서 떨어진 곳이면 가운데 점 근처
+      const nearBuilding = nearestIndex(world.buildings, x, y, BUILDING_TAP_M)
+      if (nearBuilding >= 0 && !nearestPos(world, x, y, 6)) return set({ menu: buildingMenu(game, nearBuilding, null) })
+      // 6. 길
+      const near = nearestPos(world, x, y, ROAD_TAP_M)
+      if (!near) return set({ menu: null })
+      set({
+        menu: {
+          title: world.edgeMajor[near.pos.e] ? '큰길' : '길',
+          sub: '막으면 몬스터가 돌아가거나 부수고 지나가요',
+          mark: { type: 'barricade', ends: barricadeEnds(world, near.pos.e, near.pos.o), remove: false },
+          options: [{ label: '바리게이트', cost: SIM.barricade.cost, detail: `체력 ${SIM.barricade.hp}`, cmd: { kind: 'barricade', e: near.pos.e, o: near.pos.o } }],
+        },
+      })
+    },
 
-      if (tool === 'tower' || tool === 'barracks') {
-        const free = (i: number) => state.buildings[i].kind === 0
-        // 탭한 곳을 덮는 건물이 있으면 그 건물, 없으면 가까운 건물
-        const under = buildingUnder(x, y)
-        let b = under ? nearestIndex(world.buildings, under.x, under.y, 1.5) : -1
-        if (under && b < 0) return say('이 건물은 쓸 수 없어요 (가게이거나 길에서 너무 멀어요)')
-        if (b >= 0 && !free(b)) return say('이미 타워나 병영이에요')
-        if (b < 0) b = nearestIndex(world.buildings, x, y, BUILDING_TAP_M, free)
-        if (b < 0) return say('가게가 아닌 건물을 탭해 주세요')
-        const name = tool === 'tower' ? '타워' : '병영'
-        const cost = tool === 'tower' ? SIM.tower.cost : SIM.barracks.cost
-        return ask(
-          { cmd: { kind: tool, building: b }, title: `${name} 짓기 (${cost})`, action: '짓기', mark: { type: tool, building: b, ring: under?.ring ?? buildingRing(world.buildings[b].x, world.buildings[b].y) } },
-          `돈이 모자라요 (${name} ${cost})`,
-        )
-      }
-
-      // 이동·점령
-      const s = storeAt(world, x, y)
-      if (s >= 0 && state.stores[s].owner !== 0) {
-        if (p.base >= 0) return say('추가 점령은 다음 버전에서 열려요')
-        return ask(
-          { cmd: { kind: 'capture', store: s }, title: `${world.stores[s].name}을(를) 본진으로 (무료)`, action: '점령', mark: { type: 'store', store: s } },
-          '점령할 수 없어요',
-        )
-      }
-      set({ confirm: null })
-      const b = nearestIndex(world.buildings, x, y, BUILDING_TAP_M, (i) => state.buildings[i].kind === 2 && state.buildings[i].owner === 0)
-      if (b >= 0) {
-        set({ selected: b })
+    choose(option) {
+      const game = get().game
+      if (!game) return
+      if (option.disabled) return say(option.disabled)
+      const short = option.cost !== undefined && game.state.players[0].money < option.cost
+      if (!queue(option.cmd, short ? `돈이 모자라요 (${option.label} ${option.cost})` : '지금은 할 수 없어요')) return
+      const cmd = option.cmd
+      if (cmd.kind === 'demolish') say(`바리게이트 철거 (${Math.floor(SIM.barricade.cost * SIM.barricade.refund)} 돌려받음)`)
+      else if (cmd.kind === 'capture') say(`점령 시작: ${SIM.player.captureSeconds}초 동안 가게 가까이 있어요`)
+      if (cmd.kind === 'barracks') {
+        // 지은 병영은 바로 병력 메뉴로
+        const menu = get().menu
+        if (menu) set({ menu: barracksMenu(cmd.building, SIM.barracks.hp, menu.mark) })
         return
       }
-      const near = nearestPos(world, x, y, ROAD_TAP_M)
-      if (!near) return say('길 위를 탭하면 캐릭터가 그리로 가요')
-      queue({ kind: 'move', e: near.pos.e, o: near.pos.o })
+      if (!option.keepOpen) set({ menu: null })
     },
 
-    confirmPlan() {
-      const plan = get().confirm
-      if (!plan) return
-      set({ confirm: null })
-      const cmd = plan.cmd
-      if (cmd.kind === 'demolish') {
-        if (queue(cmd, '철거할 수 없어요')) say(`바리게이트 철거 (${Math.floor(SIM.barricade.cost * SIM.barricade.refund)} 돌려받음)`)
-      } else if (cmd.kind === 'capture') {
-        if (queue(cmd, '점령할 수 없어요')) say(`점령하러 가요 (가서 ${SIM.player.captureSeconds}초)`)
-      } else if (cmd.kind === 'barricade') {
-        queue(cmd, `돈이 모자라요 (바리게이트 ${SIM.barricade.cost})`)
-      } else if (cmd.kind === 'tower' || cmd.kind === 'barracks') {
-        const ok = queue(cmd, '돈이 모자라요')
-        if (ok && cmd.kind === 'barracks') set({ selected: cmd.building, tool: 'walk' })
-      }
+    closeMenu: () => set({ menu: null }),
+
+    steer(x, y) {
+      const game = get().game
+      if (!game) return
+      const l = Math.sqrt(x * x + y * y)
+      const sx = l > 0 ? Math.round((x / l) * 100) : 0
+      const sy = l > 0 ? Math.round((y / l) * 100) : 0
+      // 조금 바뀐 건 넣지 않는다 (방향이 약 5도 넘게 바뀌거나, 서고 갈 때만)
+      const stop = sx === 0 && sy === 0
+      const wasStop = lastSteer.x === 0 && lastSteer.y === 0
+      if (stop === wasStop && (stop || (sx - lastSteer.x) * (sx - lastSteer.x) + (sy - lastSteer.y) * (sy - lastSteer.y) < 81)) return
+      lastSteer = { x: sx, y: sy }
+      // 같은 틱에 쌓인 조이스틱 명령은 마지막 것만
+      pending = pending.filter((c) => c.kind !== 'steer')
+      pending.push({ kind: 'steer', x: sx, y: sy, tick: game.state.tick, player: 0 })
     },
-
-    cancelPlan: () => set({ confirm: null }),
-
-    trainTroop() {
-      const b = get().selected
-      if (b < 0) return
-      queue({ kind: 'troop', building: b }, `돈이 모자라요 (병력 ${SIM.troop.cost})`)
-    },
-
-    deselect: () => set({ selected: -1 }),
 
     nextSpeed: () => set({ speed: get().speed === 1 ? 2 : get().speed === 2 ? 4 : 1 }),
 
     frame(delta) {
-      const { game, speed, selected } = get()
+      const { game, speed, menu } = get()
       if (!game) return 0
       const { state, world } = game
       const running = state.phase !== 'won' && state.phase !== 'lost'
@@ -384,7 +454,9 @@ export const usePlay = create<PlayStore>((set, get) => {
       snapAcc += delta
       if (snapAcc >= SNAP_EVERY_S) {
         snapAcc = 0
-        set({ snap: snapshot(game, selected) })
+        // 열린 가게 메뉴는 캐릭터가 움직이면 점령 가능 여부가 바뀌니 다시 만든다
+        const next = menu?.mark.type === 'store' ? storeMenu(game, menu.mark.store) : menu
+        set({ snap: snapshot(game, menu?.barracks ?? -1), ...(next !== menu ? { menu: next } : {}) })
       }
       return running ? Math.min(1, acc / DT) : 1
     },

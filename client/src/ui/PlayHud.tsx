@@ -1,0 +1,232 @@
+import { useEffect, useState } from 'react'
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native'
+import { SIM } from '@udongdi/shared/sim'
+import type { StoreKind } from '@udongdi/shared/types'
+import { useGame } from '../store/game'
+import { KIND_LABEL, PLAY_LAST_WAVE, usePlay, type MenuOption } from '../store/play'
+import type { CameraRig } from '../map/cameraRig'
+import { STORE_PLAY_COLORS } from '../map/PlayLayer'
+import { playEffect } from '../lib/sound'
+import { GameButton } from './GameButton'
+import { Joystick } from './Joystick'
+import { BORDER, FONT, INK, LIP } from './theme'
+
+const PHASE_LABEL: Record<string, string> = { prep: '준비', wave: '웨이브', rest: '정비', won: '승리', lost: '패배' }
+const KINDS: StoreKind[] = ['small', 'mid', 'big']
+
+function Bar({ value, max, color }: { value: number; max: number; color: string }) {
+  const p = Math.max(0, Math.min(1, max > 0 ? value / max : 0))
+  return (
+    <View style={styles.barTrack}>
+      <View style={[styles.barFill, { width: `${p * 100}%`, backgroundColor: color }]} />
+    </View>
+  )
+}
+
+/**
+ * 4단계 게임 화면 위에 얹는 것: 위쪽 상태(돈·웨이브·체력), 가운데 메뉴(탭한 곳에 할 일), 왼쪽 아래 조이스틱, 오른쪽 아래 속도·그만하기, 결과
+ */
+export function PlayHud({ rig }: { rig: CameraRig }) {
+  const closePlay = useGame((s) => s.closePlay)
+  const center = useGame((s) => s.center)
+  const { status, error, snap, speed, toast, menu, choose, closeMenu, nextSpeed, restart, start, steer } = usePlay()
+
+  // 알림은 잠깐 보이고 사라진다
+  const [shownToast, setShownToast] = useState<string | null>(null)
+  useEffect(() => {
+    if (!toast) return
+    setShownToast(toast.text)
+    const t = setTimeout(() => setShownToast(null), 2200)
+    return () => clearTimeout(t)
+  }, [toast])
+
+  /** 조이스틱 (화면 기준) → 지도 방향 (로컬 x 동쪽, y 북쪽). 화면 위쪽 = 카메라가 바라보는 쪽 */
+  const onStick = (jx: number, jy: number) => {
+    const yaw = rig.viewYaw
+    const c = Math.cos(yaw)
+    const s = Math.sin(yaw)
+    steer(jx * c + jy * s, jx * s - jy * c)
+    // 조이스틱을 쓰면 카메라가 다시 캐릭터를 따라간다
+    if (jx !== 0 || jy !== 0) rig.following = true
+  }
+
+  if (status !== 'ready' || !snap)
+    return (
+      <View style={styles.centerWrap} pointerEvents="box-none">
+        <View style={styles.card}>
+          {status === 'error' ? (
+            <>
+              <Text style={styles.error}>{error ?? '판을 만들지 못했어요'}</Text>
+              <View style={styles.row}>
+                <GameButton style={styles.grow} label="다시 시도" color="yellow" size="sm" onPress={() => void start(center.latLng)} />
+                <GameButton style={styles.grow} label="지도로" color="navy" size="sm" onPress={closePlay} />
+              </View>
+            </>
+          ) : (
+            <View style={styles.row}>
+              <ActivityIndicator color={INK} />
+              <Text style={styles.body}>동네 길과 가게로 판을 만드는 중…</Text>
+            </View>
+          )}
+        </View>
+      </View>
+    )
+
+  const over = snap.phase === 'won' || snap.phase === 'lost'
+  const affordable = (o: MenuOption) => o.cost === undefined || snap.money >= o.cost
+
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+      {/* 위: 상태 */}
+      <View style={styles.top} pointerEvents="none">
+        <View style={styles.statusRow}>
+          <Text style={styles.money}>
+            💰 {snap.money} <Text style={styles.income}>+{snap.income}/초</Text>
+          </Text>
+          <Text style={styles.wave}>
+            {snap.wave}/{PLAY_LAST_WAVE} · {PHASE_LABEL[snap.phase] ?? snap.phase} {snap.phase === 'wave' ? `${snap.monsters}마리` : `${snap.timer}초`}
+          </Text>
+        </View>
+        <View style={styles.statusRow}>
+          <View style={styles.hp}>
+            <Text style={styles.small} numberOfLines={1}>
+              {snap.hasBase ? `본진 ${snap.baseName}` : '본진 없음'}
+            </Text>
+            <Bar value={snap.baseHp} max={snap.baseMax} color="#2563eb" />
+          </View>
+          <View style={styles.hp}>
+            <Text style={styles.small}>캐릭터 · 병력 {snap.troops}</Text>
+            <Bar value={snap.playerHp} max={SIM.player.hp} color="#16a34a" />
+          </View>
+        </View>
+        {snap.capturing ? (
+          <Text style={styles.hint}>
+            {snap.capturing.name} 점령 중 {Math.round(snap.capturing.progress * 100)}%
+          </Text>
+        ) : !snap.hasBase ? (
+          <>
+            <Text style={styles.hint}>색칠된 가게 가까이 가서 탭하면 본진으로 점령해요 (첫 점령 무료)</Text>
+            <View style={styles.legend}>
+              {KINDS.map((k) => (
+                <View key={k} style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: STORE_PLAY_COLORS[k] }]} />
+                  <Text style={styles.small}>
+                    {KIND_LABEL[k]} +{SIM.stores[k].income}/초
+                  </Text>
+                </View>
+              ))}
+            </View>
+          </>
+        ) : null}
+      </View>
+
+      {shownToast && (
+        <View pointerEvents="none" style={styles.toastWrap}>
+          <Text style={styles.toast}>{shownToast}</Text>
+        </View>
+      )}
+
+      {/* 가운데: 탭한 곳에 할 수 있는 일 */}
+      {menu && !over && (
+        <View style={styles.centerWrap} pointerEvents="box-none">
+          <View style={styles.menu}>
+            <Text style={styles.menuTitle} numberOfLines={1}>
+              {menu.title}
+            </Text>
+            {menu.sub ? <Text style={styles.menuSub}>{menu.sub}</Text> : null}
+            {menu.barracks !== undefined && snap.queue > 0 ? <Text style={styles.menuSub}>뽑는 중 {snap.queue}명</Text> : null}
+            {menu.options.map((o) => {
+              const off = !!o.disabled || !affordable(o)
+              return (
+                <Pressable
+                  key={o.label}
+                  style={[styles.option, o.danger && styles.optionDanger, off && styles.optionOff]}
+                  onPress={() => (playEffect('tap'), choose(o))}
+                >
+                  <View style={styles.grow}>
+                    <Text style={[styles.optionLabel, o.danger && styles.optionLabelDanger]}>{o.label}</Text>
+                    {o.detail ? <Text style={styles.optionDetail}>{o.detail}</Text> : null}
+                  </View>
+                  {o.cost !== undefined && <Text style={[styles.cost, !affordable(o) && styles.costShort]}>💰 {o.cost}</Text>}
+                </Pressable>
+              )
+            })}
+            <GameButton label="닫기" color="white" size="sm" onPress={closeMenu} />
+          </View>
+        </View>
+      )}
+
+      {/* 아래: 조이스틱, 속도·그만하기 */}
+      {!over && <Joystick style={styles.stick} onChange={onStick} />}
+      <View style={styles.side}>
+        <GameButton label={`×${speed}`} color="blue" size="sm" onPress={nextSpeed} />
+        <GameButton label="그만" color="navy" size="sm" onPress={() => (playEffect('tap'), closePlay())} />
+      </View>
+
+      {over && (
+        <View style={styles.overlay}>
+          <View style={styles.menu}>
+            <Text style={[styles.resultTitle, { color: snap.phase === 'won' ? '#16a34a' : '#dc2626' }]}>
+              {snap.phase === 'won' ? `${PLAY_LAST_WAVE}웨이브 방어 성공!` : snap.playerHp <= 0 ? '캐릭터가 쓰러졌어요' : '본진이 무너졌어요'}
+            </Text>
+            <Text style={styles.body}>
+              웨이브 {snap.wave} · 처치 {snap.kills}
+            </Text>
+            <GameButton label="다시 하기" color="yellow" size="md" onPress={() => (playEffect('tap'), restart())} />
+            <GameButton label="지도로" color="navy" size="sm" onPress={() => (playEffect('tap'), closePlay())} />
+          </View>
+        </View>
+      )}
+    </View>
+  )
+}
+
+const styles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  grow: { flex: 1 },
+  top: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    right: 60,
+    gap: 6,
+    padding: 10,
+    borderRadius: 16,
+    borderWidth: BORDER,
+    borderColor: INK,
+    backgroundColor: 'rgba(244,248,255,0.93)',
+  },
+  statusRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  money: { fontFamily: FONT.button, fontSize: 17, color: INK },
+  income: { fontFamily: FONT.body, fontSize: 12, color: '#16a34a' },
+  wave: { fontFamily: FONT.button, fontSize: 13, color: INK },
+  hp: { flex: 1, gap: 3 },
+  small: { fontFamily: FONT.body, fontSize: 11, color: '#5b6593' },
+  barTrack: { height: 9, borderRadius: 5, borderWidth: 2, borderColor: INK, backgroundColor: '#ffffff', overflow: 'hidden' },
+  barFill: { height: '100%' },
+  hint: { fontFamily: FONT.body, fontSize: 12, color: '#374151', textAlign: 'center' },
+  legend: { flexDirection: 'row', justifyContent: 'center', gap: 10 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  legendDot: { width: 10, height: 10, borderRadius: 5, borderWidth: 1.5, borderColor: INK },
+  body: { fontFamily: FONT.body, fontSize: 14, color: INK, textAlign: 'center' },
+  error: { fontFamily: FONT.body, fontSize: 14, color: '#dc2626', textAlign: 'center' },
+  card: { width: '82%', gap: 12, padding: 16, borderRadius: 20, borderWidth: BORDER, borderBottomWidth: LIP, borderColor: INK, backgroundColor: '#ffffff' },
+  centerWrap: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
+  menu: { width: '80%', maxWidth: 360, gap: 10, padding: 16, borderRadius: 22, borderWidth: BORDER, borderBottomWidth: LIP, borderColor: INK, backgroundColor: '#ffffff' },
+  menuTitle: { fontFamily: FONT.button, fontSize: 18, color: INK, textAlign: 'center' },
+  menuSub: { fontFamily: FONT.body, fontSize: 13, color: '#5b6593', textAlign: 'center' },
+  option: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 14, borderWidth: BORDER, borderBottomWidth: LIP, borderColor: INK, backgroundColor: '#fff7d6' },
+  optionDanger: { backgroundColor: '#fee2e2' },
+  optionOff: { opacity: 0.5 },
+  optionLabel: { fontFamily: FONT.button, fontSize: 16, color: INK },
+  optionLabelDanger: { color: '#b91c1c' },
+  optionDetail: { fontFamily: FONT.body, fontSize: 11, color: '#5b6593' },
+  cost: { fontFamily: FONT.button, fontSize: 15, color: INK },
+  costShort: { color: '#dc2626' },
+  toastWrap: { position: 'absolute', left: 0, right: 0, top: 150, alignItems: 'center' },
+  toast: { fontFamily: FONT.button, fontSize: 14, color: '#ffffff', backgroundColor: 'rgba(23,28,58,0.85)', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, overflow: 'hidden' },
+  stick: { position: 'absolute', left: 16, bottom: 24 },
+  side: { position: 'absolute', right: 12, bottom: 40, gap: 8, width: 76 },
+  overlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.35)' },
+  resultTitle: { fontFamily: FONT.button, fontSize: 22, textAlign: 'center' },
+})

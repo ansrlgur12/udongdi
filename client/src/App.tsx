@@ -14,7 +14,7 @@ import { useMapTiles } from './store/mapTiles'
 import { PinPanel } from './ui/PinPanel'
 import { MapPanel } from './ui/MapPanel'
 import { VerifyPanel } from './ui/VerifyPanel'
-import { PlayPanel } from './ui/PlayPanel'
+import { PlayHud } from './ui/PlayHud'
 import { usePlay } from './store/play'
 import { useDefense } from './store/defense'
 import { CenterPin } from './ui/CenterPin'
@@ -165,11 +165,13 @@ export default function App() {
                 </>
               )}
               {/* 아래 패널은 둥근 모서리만큼 지도 위로 올라오니 그만큼 비켜 둔다 */}
-              <Text style={[styles.attribution, inGame && styles.attributionRaised]}>© OpenStreetMap contributors</Text>
+              <Text style={[styles.attribution, inGame && !playing && styles.attributionRaised]}>© OpenStreetMap contributors</Text>
+              {/* 게임 중: 상태·메뉴·조이스틱을 지도 위에 얹는다 (아래 패널 없음) */}
+              {playing && <PlayHud rig={rig} />}
               {booted && screen === 'menu' && <MainMenu />}
             </View>
 
-            {inGame && (picking ? <PinPanel onLocate={locateHere} /> : verifying ? <VerifyPanel /> : playing ? <PlayPanel /> : <MapPanel />)}
+            {inGame && (picking ? <PinPanel onLocate={locateHere} /> : verifying ? <VerifyPanel /> : playing ? null : <MapPanel />)}
             {inGame && mapLoading !== null && <MapLoading key={mapLoading} onDone={() => setMapLoading(null)} />}
           </View>
           {/* 로딩 화면은 자기 상태바를 쓴다. 메뉴는 밤 하늘 위라 흰 글자 */}

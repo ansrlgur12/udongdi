@@ -4,33 +4,40 @@ import {
   BufferAttribute,
   BufferGeometry,
   BoxGeometry,
+  Color,
   ConeGeometry,
   CylinderGeometry,
   DynamicDrawUsage,
   InstancedMesh,
+  Matrix4,
   MeshBasicMaterial,
   MeshLambertMaterial,
+  OctahedronGeometry,
   Points,
   PointsMaterial,
+  Shape,
+  ShapeGeometry,
   SphereGeometry,
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import type { Vec2 } from '@udongdi/shared/types'
+import type { StoreKind, Vec2 } from '@udongdi/shared/types'
 import { barricadeEnds, posXY, type World } from '@udongdi/shared/sim'
 import { useGame } from '../store/game'
-import { prevXY, usePlay } from '../store/play'
+import { prevXY, storeRing, usePlay, type MenuMark } from '../store/play'
 import { buildRibbon } from './RoadMesh'
 import { heightAt } from './terrain'
 import { followTarget, type CameraRig } from './cameraRig'
 
 /**
- * 4단계 게임 화면의 3D: 가게(회색 = 빈 가게, 파랑 = 내 것), 바리게이트, 타워·병영, 몬스터·병력·캐릭터.
+ * 4단계 게임 화면의 3D: 가게(색칠한 지붕 + 떠 있는 표시), 바리게이트, 타워·병영, 몬스터·병력·캐릭터, 탭한 곳 미리 보기.
  * 판 계산은 store/play가 틱마다 하고, 여기는 매 프레임 틱 사이를 보간해 그린다.
  */
 
+/** 돈이 들어오는 가게 색 (지붕·표시). 점령하면 내 색(mine) */
+export const STORE_PLAY_COLORS: Record<StoreKind, string> = { small: '#22c55e', mid: '#a855f7', big: '#f97316' }
+
 export const PLAY_COLORS = {
   mine: '#2563eb',
-  store: '#e5e7eb',
   barricade: '#facc15',
   monster: '#dc2626',
   troop: '#0ea5e9',
@@ -38,6 +45,8 @@ export const PLAY_COLORS = {
   ring: '#ffffff',
   tower: '#1e40af',
   barracks: '#0f766e',
+  preview: '#f97316',
+  remove: '#ef4444',
 }
 
 const MONSTER_CAP = 600
@@ -65,20 +74,43 @@ function bodyGeometry(): BufferGeometry {
   return g
 }
 
-const overlay = (color: string, order: number) => {
-  const m = new MeshBasicMaterial({ color, depthTest: false, depthWrite: false, transparent: true, opacity: 0.95 })
-  return { m, order }
-}
+const overlay = (color: string, opacity = 0.95) => new MeshBasicMaterial({ color, depthTest: false, depthWrite: false, transparent: true, opacity })
 const MATS = {
-  ring: overlay(PLAY_COLORS.ring, 9),
-  store: overlay(PLAY_COLORS.store, 10),
-  mine: overlay(PLAY_COLORS.mine, 11),
-  barricade: overlay(PLAY_COLORS.barricade, 12),
+  ring: overlay(PLAY_COLORS.ring),
+  barricade: overlay(PLAY_COLORS.barricade),
+  mineLine: overlay(PLAY_COLORS.mine),
+  preview: overlay(PLAY_COLORS.preview),
+  remove: overlay(PLAY_COLORS.remove),
+  ghost: overlay(PLAY_COLORS.preview, 0.55),
 }
-type Layer = keyof typeof MATS
+const ROOF_MATS: Record<StoreKind | 'mine', MeshBasicMaterial> = {
+  small: overlay(STORE_PLAY_COLORS.small, 0.8),
+  mid: overlay(STORE_PLAY_COLORS.mid, 0.8),
+  big: overlay(STORE_PLAY_COLORS.big, 0.8),
+  mine: overlay(PLAY_COLORS.mine, 0.85),
+}
+/** 떠 있는 가게 표시 (보석 모양) */
+const GEM_GEO = new OctahedronGeometry(1, 0)
+const GEM_MAT = new MeshBasicMaterial({ color: '#ffffff', depthTest: false, depthWrite: false, transparent: true })
+/** 가게 종류별 표시 크기 */
+const GEM_SIZE: Record<StoreKind, number> = { small: 1, mid: 1.3, big: 1.7 }
 
-function ringSegs(ring: number[], out: Array<[Vec2, Vec2]>) {
+const TOWER_GEO = (() => {
+  const g = new CylinderGeometry(2.5, 3.5, 14, 8)
+  g.translate(0, 7, 0)
+  return g
+})()
+const BARRACKS_GEO = (() => {
+  const g = new BoxGeometry(10, 5, 10)
+  g.translate(0, 2.5, 0)
+  return g
+})()
+const TOWER_MAT = new MeshLambertMaterial({ color: PLAY_COLORS.tower })
+const BARRACKS_MAT = new MeshLambertMaterial({ color: PLAY_COLORS.barracks })
+
+function ringSegs(ring: number[], out: Array<[Vec2, Vec2]> = []) {
   for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) out.push([{ x: ring[j], y: ring[j + 1] }, { x: ring[i], y: ring[i + 1] }])
+  return out
 }
 
 function circleSegs(radius: number): Array<[Vec2, Vec2]> {
@@ -95,40 +127,108 @@ function circleSegs(radius: number): Array<[Vec2, Vec2]> {
   return out
 }
 
-/** 가게 윤곽·바리게이트·맵 외곽 (구조물이 바뀔 때만 다시 만든다) */
-const Structures = memo(function Structures({ world, width }: { world: World; width: number }) {
+/** 건물 윤곽을 지붕 높이의 평평한 면으로 (로컬 x 동쪽·y 북쪽 → 월드 x, -z) */
+function roofGeometry(ring: number[], top: number): BufferGeometry {
+  const shape = new Shape()
+  shape.moveTo(ring[0], ring[1])
+  for (let i = 2; i < ring.length; i += 2) shape.lineTo(ring[i], ring[i + 1])
+  const g = new ShapeGeometry(shape)
+  g.rotateX(-Math.PI / 2)
+  g.translate(0, top, 0)
+  return g
+}
+
+function ringCenter(ring: number[]) {
+  let x = 0
+  let y = 0
+  const n = ring.length / 2
+  for (let i = 0; i < ring.length; i += 2) {
+    x += ring[i]
+    y += ring[i + 1]
+  }
+  return { x: x / n, y: y / n }
+}
+
+/** 가게 지붕 색칠 + 떠 있는 표시. 카메라가 멀수록 표시를 크게 */
+const Stores = memo(function Stores({ world, width }: { world: World; width: number }) {
   const version = usePlay((s) => s.version)
-  const layers = useMemo(() => {
+  const roofs = useMemo(() => {
     const game = usePlay.getState().game
     if (!game) return []
-    const { state } = game
-    const list: Array<{ layer: Layer; geometry: BufferGeometry }> = []
-    list.push({ layer: 'ring', geometry: buildRibbon(circleSegs(world.map.radiusM), width * 1.5, LIFT) })
-    world.stores.forEach((s, i) => {
-      const mine = state.stores[i].owner === 0
-      const segs: Array<[Vec2, Vec2]> = []
-      if (s.building) ringSegs(s.building.ring, segs)
-      else ringSegs([s.x - 8, s.y - 8, s.x + 8, s.y - 8, s.x + 8, s.y + 8, s.x - 8, s.y + 8], segs)
-      const h = s.building?.height ?? 0
-      list.push({
-        layer: mine ? 'mine' : 'store',
-        geometry: buildRibbon(segs, width * (mine ? 1.4 : 0.8), LIFT, undefined, (x, y, hint) => heightAt(x, y, hint) + h),
-      })
+    return world.stores.map((s, i) => {
+      const ring = storeRing(world, i)
+      const c = ringCenter(ring)
+      const h = heightAt(c.x, c.y) + (s.building?.height ?? 0)
+      const mine = game.state.stores[i].owner === 0
+      return { geometry: roofGeometry(ring, h + 0.6), mat: ROOF_MATS[mine ? 'mine' : s.kind], top: h, c, kind: s.kind, mine, ring }
     })
-    const bars: Array<[Vec2, Vec2]> = []
-    for (const b of state.barricades) {
+  }, [world, version])
+  useEffect(() => () => roofs.forEach((r) => r.geometry.dispose()), [roofs])
+
+  // 내 가게는 윤곽도 굵게
+  const outline = useMemo(() => {
+    const segs: Array<[Vec2, Vec2]> = []
+    let top = 0
+    for (const r of roofs)
+      if (r.mine) {
+        ringSegs(r.ring, segs)
+        top = r.top
+      }
+    return segs.length > 0 ? buildRibbon(segs, width * 1.2, LIFT, undefined, (x, y, hint) => heightAt(x, y, hint) + top) : null
+  }, [roofs, width])
+  useEffect(() => () => outline?.dispose(), [outline])
+
+  const gems = useMemo(() => {
+    const mesh = new InstancedMesh(GEM_GEO, GEM_MAT, Math.max(1, roofs.length))
+    mesh.frustumCulled = false
+    mesh.renderOrder = 18
+    const m = new Matrix4()
+    const color = new Color()
+    // 멀리서도 보이게: 선 굵기 단계(width)에 맞춰 키운다
+    const base = 2.5 * (width / 3)
+    roofs.forEach((r, i) => {
+      const s = base * GEM_SIZE[r.kind]
+      m.makeScale(s, s * 1.4, s)
+      m.setPosition(r.c.x, r.top + 6 + s * 1.6, -r.c.y)
+      mesh.setMatrixAt(i, m)
+      mesh.setColorAt(i, color.set(r.mine ? PLAY_COLORS.mine : STORE_PLAY_COLORS[r.kind]))
+    })
+    mesh.count = roofs.length
+    return mesh
+  }, [roofs, width])
+  useEffect(() => () => gems.dispose(), [gems])
+
+  return (
+    <>
+      {roofs.map((r, i) => (
+        <mesh key={i} geometry={r.geometry} material={r.mat} renderOrder={10} frustumCulled={false} />
+      ))}
+      {outline && <mesh geometry={outline} material={MATS.mineLine} renderOrder={11} frustumCulled={false} />}
+      <primitive object={gems} />
+    </>
+  )
+})
+
+/** 바리게이트·타워·병영·맵 외곽 (구조물이 바뀔 때만 다시 만든다) */
+const Structures = memo(function Structures({ world, width }: { world: World; width: number }) {
+  const version = usePlay((s) => s.version)
+  const ring = useMemo(() => buildRibbon(circleSegs(world.map.radiusM), width * 1.5, LIFT), [world, width])
+  useEffect(() => () => ring.dispose(), [ring])
+  const bars = useMemo(() => {
+    const game = usePlay.getState().game
+    if (!game) return null
+    const segs: Array<[Vec2, Vec2]> = []
+    for (const b of game.state.barricades) {
       if (!b.alive) continue
       const [x1, y1, x2, y2] = barricadeEnds(world, b.at.e, b.at.o)
-      bars.push([{ x: x1, y: y1 }, { x: x2, y: y2 }])
+      segs.push([{ x: x1, y: y1 }, { x: x2, y: y2 }])
     }
-    if (bars.length > 0) list.push({ layer: 'barricade', geometry: buildRibbon(bars, Math.max(4, width * 1.6), LIFT + 0.5) })
-    return list
-    // version: 가게 주인·바리게이트가 바뀌면
+    return segs.length > 0 ? buildRibbon(segs, Math.max(4, width * 1.6), LIFT + 0.5) : null
   }, [world, width, version])
-  useEffect(() => () => layers.forEach((l) => l.geometry.dispose()), [layers])
+  useEffect(() => () => bars?.dispose(), [bars])
 
   // 타워·병영: 건물 가운데에 기둥(타워)과 상자(병영)
-  const towers = useMemo(() => {
+  const built = useMemo(() => {
     const game = usePlay.getState().game
     if (!game) return []
     const out: Array<{ i: number; kind: 1 | 2; x: number; y: number; h: number }> = []
@@ -142,73 +242,44 @@ const Structures = memo(function Structures({ world, width }: { world: World; wi
 
   return (
     <>
-      {layers.map(({ layer, geometry }, i) => (
-        <mesh key={`${layer}-${i}`} geometry={geometry} material={MATS[layer].m} renderOrder={MATS[layer].order} frustumCulled={false} />
-      ))}
-      {towers.map((t) => (
+      <mesh geometry={ring} material={MATS.ring} renderOrder={9} frustumCulled={false} />
+      {bars && <mesh geometry={bars} material={MATS.barricade} renderOrder={12} frustumCulled={false} />}
+      {built.map((t) => (
         <mesh key={t.i} geometry={t.kind === 1 ? TOWER_GEO : BARRACKS_GEO} material={t.kind === 1 ? TOWER_MAT : BARRACKS_MAT} position={[t.x, t.h, -t.y]} />
       ))}
     </>
   )
 })
 
-const PREVIEW_MAT = new MeshBasicMaterial({ color: '#f97316', depthTest: false, depthWrite: false, transparent: true, opacity: 0.95 })
-const REMOVE_MAT = new MeshBasicMaterial({ color: '#ef4444', depthTest: false, depthWrite: false, transparent: true, opacity: 0.95 })
-const GHOST_MAT = new MeshBasicMaterial({ color: '#f97316', depthTest: false, depthWrite: false, transparent: true, opacity: 0.55 })
-
-/** 확인 창에 올린 자리: 주황 윤곽(철거는 빨강)과 지을 것의 반투명 모양 */
+/** 메뉴를 연 자리: 주황 윤곽(철거는 빨강) */
 const Preview = memo(function Preview({ world, width }: { world: World; width: number }) {
-  const plan = usePlay((s) => s.confirm)
+  const mark = usePlay((s) => s.menu?.mark ?? null)
+  // 가게 메뉴는 0.2초마다 새로 만들어지니, 같은 자리면 다시 그리지 않는다
+  const key = mark ? JSON.stringify(mark) : ''
   const shape = useMemo(() => {
-    if (!plan) return null
-    const m = plan.mark
+    if (!mark) return null
+    const m: MenuMark = mark
     if (m.type === 'barricade') {
       const [x1, y1, x2, y2] = m.ends
-      return { geometry: buildRibbon([[{ x: x1, y: y1 }, { x: x2, y: y2 }]], Math.max(6, width * 2.2), LIFT + 1), remove: m.remove, ghost: null }
+      return { geometry: buildRibbon([[{ x: x1, y: y1 }, { x: x2, y: y2 }]], Math.max(6, width * 2.2), LIFT + 1), remove: m.remove }
     }
-    const segs: Array<[Vec2, Vec2]> = []
-    let h = 0
-    let at: { x: number; y: number } | null = null
+    let ring: number[]
+    let h: number
     if (m.type === 'store') {
-      const st = world.stores[m.store]
-      if (st.building) ringSegs(st.building.ring, segs)
-      else ringSegs([st.x - 8, st.y - 8, st.x + 8, st.y - 8, st.x + 8, st.y + 8, st.x - 8, st.y + 8], segs)
-      h = st.building?.height ?? 0
+      ring = storeRing(world, m.store)
+      h = world.stores[m.store].building?.height ?? 0
     } else {
       const b = world.buildings[m.building]
-      if (m.ring) ringSegs(m.ring, segs)
-      else ringSegs([b.x - 6, b.y - 6, b.x + 6, b.y - 6, b.x + 6, b.y + 6, b.x - 6, b.y + 6], segs)
+      ring = m.ring ?? [b.x - 6, b.y - 6, b.x + 6, b.y - 6, b.x + 6, b.y + 6, b.x - 6, b.y + 6]
       h = b.height
-      at = { x: b.x, y: b.y }
     }
-    const geometry = buildRibbon(segs, Math.max(3, width * 1.8), LIFT + 1, undefined, (x, y, hint) => heightAt(x, y, hint) + h)
-    const ghost = at && m.type !== 'store' ? { kind: m.type, x: at.x, y: at.y, h: heightAt(at.x, at.y) + h } : null
-    return { geometry, remove: false, ghost }
-  }, [plan, world, width])
+    return { geometry: buildRibbon(ringSegs(ring), Math.max(3, width * 1.8), LIFT + 1, undefined, (x, y, hint) => heightAt(x, y, hint) + h), remove: false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, world, width])
   useEffect(() => () => shape?.geometry.dispose(), [shape])
   if (!shape) return null
-  return (
-    <>
-      <mesh geometry={shape.geometry} material={shape.remove ? REMOVE_MAT : PREVIEW_MAT} renderOrder={15} frustumCulled={false} />
-      {shape.ghost && (
-        <mesh geometry={shape.ghost.kind === 'tower' ? TOWER_GEO : BARRACKS_GEO} material={GHOST_MAT} renderOrder={16} position={[shape.ghost.x, shape.ghost.h, -shape.ghost.y]} />
-      )}
-    </>
-  )
+  return <mesh geometry={shape.geometry} material={shape.remove ? MATS.remove : MATS.preview} renderOrder={15} frustumCulled={false} />
 })
-
-const TOWER_GEO = (() => {
-  const g = new CylinderGeometry(2.5, 3.5, 14, 8)
-  g.translate(0, 7, 0)
-  return g
-})()
-const BARRACKS_GEO = (() => {
-  const g = new BoxGeometry(10, 5, 10)
-  g.translate(0, 2.5, 0)
-  return g
-})()
-const TOWER_MAT = new MeshLambertMaterial({ color: PLAY_COLORS.tower })
-const BARRACKS_MAT = new MeshLambertMaterial({ color: PLAY_COLORS.barracks })
 
 /** 몬스터·병력·캐릭터 (매 프레임) */
 const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig }) {
@@ -216,7 +287,7 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
   const meshes = useMemo(() => {
     const body = bodyGeometry()
     const make = (color: string, cap: number) => {
-      const m = new InstancedMesh(body, new MeshLambertMaterial({ color, transparent: true, opacity: 1 }), cap)
+      const m = new InstancedMesh(body, new MeshLambertMaterial({ color }), cap)
       m.instanceMatrix.setUsage(DynamicDrawUsage)
       m.frustumCulled = false
       m.renderOrder = 20
@@ -241,7 +312,7 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
     [meshes],
   )
 
-  const cur = { x: 0, y: 0 }
+  const cur = useMemo(() => ({ x: 0, y: 0 }), [])
   useFrame((_, delta) => {
     const alpha = usePlay.getState().frame(delta)
     const game = usePlay.getState().game
@@ -353,6 +424,7 @@ export const PlayLayer = memo(function PlayLayer({ rig }: { rig: CameraRig }) {
   if (status !== 'play' || !world) return null
   return (
     <>
+      <Stores world={world} width={width} />
       <Structures world={world} width={width} />
       <Preview world={world} width={width} />
       <Units world={world} rig={rig} />

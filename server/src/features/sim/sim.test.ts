@@ -43,16 +43,60 @@ describe('판 계산 엔진', () => {
     expect(world.entries.length).toBeGreaterThan(30)
   })
 
-  it('본진 점령: 걸어가서 3초 머물면 내 것, 무료 병력 1명', () => {
+  it('본진 점령: 가게 50m 안으로 걸어가서 3초 머물면 내 것, 무료 병력 1명', () => {
     const game = createGame(world, { seed: 1 })
     applyCommand(game, { tick: 0, player: 0, kind: 'capture', store: 0 })
     runUntil(game, () => game.state.players[0].base >= 0)
     expect(game.state.players[0].base).toBe(0)
     expect(game.state.stores[0].owner).toBe(0)
     expect(game.state.troops).toHaveLength(1)
-    // 50m 걸어가는 데 4초쯤 + 점령 3초
-    expect(game.state.tick / 10).toBeGreaterThan(5)
-    expect(game.state.tick / 10).toBeLessThan(12)
+    // 가게(50, 8)는 시작점에서 50.6m: 조금 걷고 점령 3초
+    expect(game.state.tick / 10).toBeGreaterThanOrEqual(3)
+    expect(game.state.tick / 10).toBeLessThan(6)
+  })
+
+  it('점령은 가게 근처에서만: 멀면 가게 앞까지 걸어가고, 조이스틱으로 벗어나면 멈춘다', () => {
+    const game = createGame(world, { seed: 1 })
+    const far = world.stores.findIndex((s) => s.kind === 'big')
+    applyCommand(game, { tick: 0, player: 0, kind: 'capture', store: far })
+    expect(game.state.players[0].goal).not.toBeNull()
+    // 동쪽(가게 반대쪽)으로 조이스틱: 걸어가기를 멈추고, 점령도 멈춘다
+    applyCommand(game, { tick: 0, player: 0, kind: 'steer', x: 100, y: 0 })
+    for (let i = 0; i < 20; i++) step(game)
+    expect(game.state.players[0].capturing).toBe(-1)
+    expect(game.state.players[0].base).toBe(-1)
+  })
+
+  it('조이스틱: 길을 따라 그 방향으로 가고, 갈림길에서 꺾고, 길과 수직이면 가까운 갈림길로 가서 꺾고, 놓으면 선다', () => {
+    const game = createGame(world, { seed: 1 })
+    const xy = { x: 0, y: 0 }
+    const where = () => (posXY(world, game.state.players[0].pos.e, game.state.players[0].pos.o, xy), { x: xy.x, y: xy.y })
+    const steer = (x: number, y: number, ticks: number) => {
+      applyCommand(game, { tick: 0, player: 0, kind: 'steer', x, y })
+      for (let i = 0; i < ticks; i++) step(game)
+      return where()
+    }
+    // 시작은 맵 중심 사거리 (0, 0). 동쪽으로 2초 (12 m/s)
+    let p = steer(100, 0, 20)
+    expect(p.x).toBeCloseTo(24, 3)
+    expect(p.y).toBeCloseTo(0, 3)
+    // 동서 길 가운데에서 북쪽: 북쪽 길이 있는 가까운 사거리(0, 0)로 가서 꺾는다 (24m + 12m = 3초)
+    p = steer(0, 100, 30)
+    expect(p.x).toBeCloseTo(0, 3)
+    expect(p.y).toBeCloseTo(12, 3)
+    // 남쪽으로 1초: 사거리로 돌아온다
+    p = steer(0, -100, 10)
+    expect(p.y).toBeCloseTo(0, 3)
+    // 사거리에서 북쪽(조금 동쪽으로 기울여도): 북쪽 길로 꺾는다
+    p = steer(30, 100, 20)
+    expect(p.x).toBeCloseTo(0, 3)
+    expect(p.y).toBeCloseTo(24, 3)
+    // 남쪽으로 끝까지: 사거리를 지나 맵 끝(반경 1km)에서 선다
+    p = steer(0, -100, 1500)
+    expect(p.x).toBeCloseTo(0, 3)
+    expect(p.y).toBeCloseTo(-1000, 3)
+    applyCommand(game, { tick: 0, player: 0, kind: 'steer', x: 0, y: 0 })
+    expect(game.state.players[0].steer).toBeNull()
   })
 
   it('몬스터 목표 1순위: 바리게이트 밖에 나온 캐릭터', () => {

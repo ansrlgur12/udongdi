@@ -52,10 +52,14 @@ export interface World {
   buildings: WorldBuilding[]
   /** 길 토막 격자 (가까운 길 찾기) */
   grid: Map<number, number[]>
+  /** 맵 중심과 길로 이어진 길이면 1 (캐릭터가 갈 수 있는 길) */
+  mainEdge: Uint8Array
 }
 
-/** 길에서 이보다 먼 가게·건물은 판에 쓰지 않는다 */
-export const ACCESS_MAX_M = 60
+/** 길에서 이보다 먼 건물은 타워·병영으로 쓰지 않는다 */
+export const ACCESS_MAX_M = 150
+/** 가게는 길과 떨어져 있어도 쓴다 (캐릭터는 가게 가까이에서 점령한다). 이보다 멀면 뺀다 */
+export const STORE_ACCESS_MAX_M = 400
 const GRID_M = 50
 const SIZE_RANK: Record<StoreKind, number> = { small: 0, mid: 1, big: 2 }
 
@@ -146,29 +150,53 @@ export function buildWorld(map: DefenseMap): World {
     stores: [],
     buildings: [],
     grid,
+    mainEdge: mainEdges(nodeCount, edgeA, edgeB, adj, center),
   }
-  world.stores = gameStores(world)
+  const onMain = (e: number) => world.mainEdge[e] === 1
+  world.stores = gameStores(world, onMain)
   for (let i = 0; i < map.buildings.length; i += 3) {
     const x = map.buildings[i]
     const y = map.buildings[i + 1]
-    const near = nearestPos(world, x, y, ACCESS_MAX_M)
+    const near = nearestPos(world, x, y, ACCESS_MAX_M, onMain)
     if (near) world.buildings.push({ x, y, height: map.buildings[i + 2], access: near.pos })
   }
   return world
+}
+
+/** 맵 중심 노드에서 길로 이어진 길들 (따로 떨어진 단지 안 길 등은 0) */
+function mainEdges(nodeCount: number, edgeA: Int32Array, edgeB: Int32Array, adj: Int32Array[], center: number): Uint8Array {
+  const out = new Uint8Array(edgeA.length)
+  if (center < 0) return out
+  const seen = new Uint8Array(nodeCount)
+  const stack = [center]
+  seen[center] = 1
+  while (stack.length > 0) {
+    const v = stack.pop()!
+    for (const e of adj[v]) {
+      out[e] = 1
+      const w = edgeA[e] === v ? edgeB[e] : edgeA[e]
+      if (!seen[w]) {
+        seen[w] = 1
+        stack.push(w)
+      }
+    }
+  }
+  return out
 }
 
 /**
  * 게임에 쓰는 가게: 상가정보가 있으면 상가정보, 없으면 OSM (카카오는 저장할 수 없어 안 쓴다).
  * 한 건물에 가게가 여럿이면 가장 큰 것 하나만.
  */
-function gameStores(world: World): WorldStore[] {
+function gameStores(world: World, onMain: (e: number) => boolean): WorldStore[] {
   const all = world.map.stores
   const source = all.some((s) => s.source === 'sbiz') ? 'sbiz' : 'osm'
   const byBuilding = new Map<string, WorldStore>()
   const loose: WorldStore[] = []
   for (const s of all) {
     if (s.source !== source) continue
-    const near = nearestPos(world, s.x, s.y, ACCESS_MAX_M)
+    // 몬스터가 때리러 오는 곳: 캐릭터가 갈 수 있는 길 중 가장 가까운 점
+    const near = nearestPos(world, s.x, s.y, STORE_ACCESS_MAX_M, onMain)
     if (!near) continue
     const store: WorldStore = { kind: s.kind, name: s.name, x: s.x, y: s.y, building: s.building, access: near.pos }
     if (!s.building) {
@@ -183,7 +211,7 @@ function gameStores(world: World): WorldStore[] {
 }
 
 /** (x, y)에서 가장 가까운 길 위 점. maxDist 안에 길이 없으면 null */
-export function nearestPos(world: World, x: number, y: number, maxDist: number): { pos: Pos; dist: number; x: number; y: number } | null {
+export function nearestPos(world: World, x: number, y: number, maxDist: number, ok?: (e: number) => boolean): { pos: Pos; dist: number; x: number; y: number } | null {
   let best: { pos: Pos; dist: number; x: number; y: number } | null = null
   let bestD2 = maxDist * maxDist
   const r = Math.ceil(maxDist / GRID_M)
@@ -195,6 +223,7 @@ export function nearestPos(world: World, x: number, y: number, maxDist: number):
       if (!list) continue
       for (let i = 0; i < list.length; i += 2) {
         const e = list[i]
+        if (ok && !ok(e)) continue
         const k = list[i + 1]
         const pts = world.edgePts[e]
         const ax = pts[k * 2]
@@ -242,6 +271,23 @@ export function edgeDir(world: World, e: number, o: number): { dx: number; dy: n
   while (k + 2 < cum.length && cum[k + 1] < o) k++
   const dx = pts[k * 2 + 2] - pts[k * 2]
   const dy = pts[k * 2 + 3] - pts[k * 2 + 1]
+  const l = Math.sqrt(dx * dx + dy * dy) || 1
+  return { dx: dx / l, dy: dy / l }
+}
+
+/** 노드에서 길 e로 나가는 방향 (단위 벡터) */
+export function leaveDir(world: World, e: number, node: number): { dx: number; dy: number } {
+  const pts = world.edgePts[e]
+  const n = pts.length
+  let dx: number
+  let dy: number
+  if (world.edgeA[e] === node) {
+    dx = pts[2] - pts[0]
+    dy = pts[3] - pts[1]
+  } else {
+    dx = pts[n - 4] - pts[n - 2]
+    dy = pts[n - 3] - pts[n - 1]
+  }
   const l = Math.sqrt(dx * dx + dy * dy) || 1
   return { dx: dx / l, dy: dy / l }
 }

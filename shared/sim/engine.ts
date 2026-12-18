@@ -3,7 +3,7 @@ import { BARRICADE_HALF_WIDTH_M } from '../defense'
 import { SIM } from './config'
 import { buildField, fieldCost, stepOnField, type Cut, type Cuts, type Field, type Goal } from './field'
 import { randomInt } from './rng'
-import { edgeDir, posXY, type Pos, type World } from './world'
+import { edgeDir, leaveDir, posXY, type Pos, type World } from './world'
 
 /**
  * 우동디 판 계산 (화면 없이 돈다). 폰·Node 시뮬레이터·서버 기록 확인이 같은 코드를 쓴다.
@@ -28,7 +28,9 @@ export interface PlayerState {
   base: number
   /** 가는 곳 (없으면 null) */
   goal: Pos | null
-  /** 점령하러 가는 가게 (없으면 -1)와 그 가게에 머문 시간 */
+  /** 조이스틱 방향 (-100~100 정수, 놓으면 null). 있으면 goal보다 먼저 */
+  steer: { x: number; y: number } | null
+  /** 점령하는 가게 (없으면 -1)와 가게 가까이 머문 시간 */
   capturing: number
   captureTime: number
 }
@@ -117,6 +119,7 @@ export interface GameState {
 
 export type Command =
   | { tick: number; player: number; kind: 'move'; e: number; o: number }
+  | { tick: number; player: number; kind: 'steer'; x: number; y: number }
   | { tick: number; player: number; kind: 'capture'; store: number }
   | { tick: number; player: number; kind: 'barricade'; e: number; o: number }
   | { tick: number; player: number; kind: 'demolish'; barricade: number }
@@ -169,6 +172,7 @@ export function createGame(world: World, opts: { seed: number; mode?: Mode; play
       alive: true,
       base: -1,
       goal: null,
+      steer: null,
       capturing: -1,
       captureTime: 0,
     })),
@@ -213,8 +217,16 @@ export function applyCommand(game: Game, cmd: Command): boolean {
     case 'move': {
       if (!validPos(world, cmd.e, cmd.o)) return false
       p.goal = { e: cmd.e, o: cmd.o }
+      p.steer = null
       p.capturing = -1
       p.captureTime = 0
+      return true
+    }
+    case 'steer': {
+      const ok = (v: number) => Number.isInteger(v) && v >= -100 && v <= 100
+      if (!ok(cmd.x) || !ok(cmd.y)) return false
+      p.steer = cmd.x === 0 && cmd.y === 0 ? null : { x: cmd.x, y: cmd.y }
+      if (p.steer) p.goal = null
       return true
     }
     case 'capture': {
@@ -223,7 +235,8 @@ export function applyCommand(game: Game, cmd: Command): boolean {
       if (!store || st.owner === cmd.player) return false
       const cost = p.base < 0 ? 0 : SIM.stores[store.kind].captureCost
       if (p.money < cost) return false
-      p.goal = { ...store.access }
+      // 가게 가까이면 그 자리에서, 아니면 가게 앞 길까지 걸어가서
+      p.goal = inCaptureRange(world, p, cmd.store) ? null : { ...store.access }
       p.capturing = cmd.store
       p.captureTime = 0
       return true
@@ -470,23 +483,118 @@ function income(game: Game) {
   })
 }
 
+/** 가게 가운데 점에서 captureRange 안이거나, 가게 앞 길 점에 닿았으면 점령할 수 있다 */
+export function inCaptureRange(world: World, p: PlayerState, store: number): boolean {
+  const s = world.stores[store]
+  posXY(world, p.pos.e, p.pos.o, scratch)
+  const px = scratch.x
+  const py = scratch.y
+  const r = SIM.player.captureRange
+  if (dist2(px, py, s.x, s.y) <= r * r) return true
+  posXY(world, s.access.e, s.access.o, scratch)
+  return dist2(px, py, scratch.x, scratch.y) <= ACCESS_REACH_M * ACCESS_REACH_M
+}
+const ACCESS_REACH_M = 10
+
+/** 조이스틱 방향이 길과 이만큼(코사인) 맞아야 그 길로 간다 */
+const STEER_TURN = 0.5
+const STEER_KEEP = 0.2
+const EPS = 1e-6
+
+/**
+ * 조이스틱: 길을 따라 그 방향으로 간다. 갈림길에서는 방향에 가장 맞는 길로 꺾고, 맞는 길이 없으면 선다.
+ * (캐릭터는 바리게이트를 넘어 다닌다)
+ */
+function steerMove(world: World, p: PlayerState, dist: number) {
+  const st = p.steer!
+  const l = Math.sqrt(st.x * st.x + st.y * st.y)
+  const sx = st.x / l
+  const sy = st.y / l
+  let left = dist
+  for (let guard = 0; guard < 16 && left > EPS; guard++) {
+    let { e, o } = p.pos
+    const len = world.edgeLen[e]
+    let forward: number
+    if (o <= EPS || o >= len - EPS) {
+      // 갈림길(노드): 가장 맞는 길로
+      const node = o <= EPS ? world.edgeA[e] : world.edgeB[e]
+      let best = -1
+      let bestDot = STEER_TURN
+      for (const e2 of world.adj[node]) {
+        const d = leaveDir(world, e2, node)
+        const dot = d.dx * sx + d.dy * sy
+        if (dot > bestDot) {
+          bestDot = dot
+          best = e2
+        }
+      }
+      if (best < 0) return
+      e = best
+      if (world.edgeA[e] === node) {
+        o = 0
+        forward = 1
+      } else {
+        o = world.edgeLen[e]
+        forward = -1
+      }
+      p.pos = { e, o }
+    } else {
+      const d = edgeDir(world, e, o)
+      const dot = d.dx * sx + d.dy * sy
+      if (dot > STEER_KEEP) forward = 1
+      else if (dot < -STEER_KEEP) forward = -1
+      else {
+        // 길과 거의 수직: 그 방향으로 난 길이 있는 가까운 갈림길까지 간다 (없으면 선다)
+        const toA = turnScore(world, world.edgeA[e], sx, sy)
+        const toB = turnScore(world, world.edgeB[e], sx, sy)
+        if (toA < 0 && toB < 0) return
+        if (toA < 0) forward = 1
+        else if (toB < 0) forward = -1
+        else forward = len - o < o ? 1 : -1
+      }
+    }
+    const room = forward > 0 ? world.edgeLen[e] - o : o
+    const go = left < room ? left : room
+    p.pos = { e, o: forward > 0 ? o + go : o - go }
+    left -= go
+    if (room <= EPS) break
+  }
+}
+
+/** 노드에서 (sx, sy) 방향으로 난 길이 있으면 그 맞는 정도(코사인), 없으면 -1 */
+function turnScore(world: World, node: number, sx: number, sy: number): number {
+  let best = -1
+  for (const e of world.adj[node]) {
+    const d = leaveDir(world, e, node)
+    const dot = d.dx * sx + d.dy * sy
+    if (dot > STEER_TURN && dot > best) best = dot
+  }
+  return best
+}
+
 function movePlayers(game: Game) {
   const { state, world } = game
   state.players.forEach((p, i) => {
-    if (!p.alive || !p.goal) return
-    const r = stepOnField(world, walkField(game, p.goal), game.cache.cuts, p.pos, SIM.player.speed * DT)
-    if (!r.goal) return
-    // 가는 곳에 닿았다
-    if (p.capturing < 0) {
-      p.goal = null
+    if (!p.alive) return
+    if (p.steer) steerMove(world, p, SIM.player.speed * DT)
+    else if (p.goal) {
+      const r = stepOnField(world, walkField(game, p.goal), game.cache.cuts, p.pos, SIM.player.speed * DT)
+      if (r.goal) p.goal = null
+    }
+    if (p.capturing < 0) return
+    const s = p.capturing
+    if (!inCaptureRange(world, p, s)) {
+      // 아직 걸어가는 중이면 기다리고, 아니면(조이스틱으로 벗어남) 점령을 멈춘다
+      p.captureTime = 0
+      if (!p.goal) p.capturing = -1
       return
     }
+    p.goal = null
     p.captureTime += DT
     if (p.captureTime + 1e-9 < SIM.player.captureSeconds) return
-    const s = p.capturing
     const kind: StoreKind = world.stores[s].kind
     const cost = p.base < 0 ? 0 : SIM.stores[kind].captureCost
-    if (p.money >= cost) {
+    if (p.money >= cost && state.stores[s].owner !== i) {
       p.money -= cost
       state.stores[s].owner = i
       state.stores[s].hp = SIM.stores[kind].hp
@@ -498,7 +606,6 @@ function movePlayers(game: Game) {
     }
     p.capturing = -1
     p.captureTime = 0
-    p.goal = null
   })
 }
 
