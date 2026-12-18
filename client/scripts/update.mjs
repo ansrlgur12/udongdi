@@ -12,5 +12,6 @@ if (channel === 'production') env.EXPO_PUBLIC_ADS_ENV = 'production'
 
 // shell: true(윈도우에서 npx를 찾으려면 필요)는 인자를 띄어쓰기로 다시 끊으니, 메시지는 따옴표로 감싼다
 const quoted = `"${message.replace(/"/g, "'")}"`
-const r = spawnSync('npx', ['eas-cli@latest', 'update', '--channel', channel, '--message', quoted], { stdio: 'inherit', env, shell: true })
+// 새 eas-cli는 EAS 환경(development/preview/production)을 물어보므로 채널과 같은 이름으로 미리 정해 둔다
+const r = spawnSync('npx', ['eas-cli@latest', 'update', '--channel', channel, '--environment', channel, '--message', quoted], { stdio: 'inherit', env, shell: true })
 process.exit(r.status ?? 1)
