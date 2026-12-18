@@ -9,9 +9,9 @@
 
 ---
 
-## 지금 상태: 2단계 (성능 검증) 진행 중
+## 지금 상태: 3단계 (게임 계산 엔진) 진행 중
 
-0단계(새 앱 뼈대)는 끝났다. 1단계 검증 방법과 기록표는 [`docs/VERIFY-MAP.md`](docs/VERIFY-MAP.md), 2단계는 [`docs/PERF-CHECK.md`](docs/PERF-CHECK.md).
+0단계(새 앱 뼈대)는 끝났다. 1단계 검증 방법과 기록표는 [`docs/VERIFY-MAP.md`](docs/VERIFY-MAP.md), 2단계는 [`docs/PERF-CHECK.md`](docs/PERF-CHECK.md), 3단계는 [`docs/SIM.md`](docs/SIM.md).
 
 ### 0단계 (새 앱 뼈대)
 
@@ -52,6 +52,13 @@
 - 공용 길 지도: `shared/defense` `flowField` (본진까지 가장 짧은 길, 끊긴 길은 아주 먼 것으로 쳐서 다 막히면 바리게이트로 몰린다)
 - 이동: `client/src/perf/swarm.ts` (성능 확인용. 3단계 게임 엔진은 따로 만든다)
 - 그리기: `client/src/map/SwarmLayer.tsx` (가까이 인스턴싱 모델, 700m보다 멀면 빨간 점), FPS·가장 긴 프레임을 패널에 표시
+
+### 3단계 (게임 계산 엔진)
+
+- `shared/sim`: 화면 없이 도는 판 계산 (고정 틱, 시드 난수, 명령 방식, 상태 해시)
+- 서버 `GET /map/defense`에 일반 건물(`buildings`, 타워·병영 후보) 추가
+- Node 시뮬레이터: `npm run sim -w server -- --lat .. --lng ..` (출시 서버에서)
+- 테스트: `server/src/features/sim/sim.test.ts` (점령, 몬스터 목표 순서, 같은 명령 → 같은 해시, 한 판 끝까지)
 
 ## 실행
 

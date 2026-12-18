@@ -163,7 +163,7 @@ async function areaBase(center: LatLng, radius: number): Promise<AreaBase> {
 /**
  * 1단계 지도 검증용: 맵 중심 반경 DEFENSE_RADIUS_M 안의 막기용 도로 그래프와 가게 (카카오·OSM·상가정보, 비교용).
  */
-export async function defenseMap(center: LatLng): Promise<DefenseMap> {
+export async function defenseMap(center: LatLng, opts: { kakao?: boolean } = {}): Promise<DefenseMap> {
   await assertTilesReady()
   if (!(await latLngInRegion(center))) throw new HttpError(404, '대한민국 밖은 맵으로 쓸 수 없습니다')
   const radius = DEFENSE_RADIUS_M
@@ -171,8 +171,10 @@ export async function defenseMap(center: LatLng): Promise<DefenseMap> {
 
   const notes: string[] = [...base.notes]
   const stores: DefenseStore[] = []
-  const key = process.env.KAKAO_REST_API_KEY
-  if (key) {
+  const key = opts.kakao === false ? undefined : process.env.KAKAO_REST_API_KEY
+  if (opts.kakao === false) {
+    // 시뮬레이터: 카카오는 저장할 수 없어서 게임에 안 쓴다
+  } else if (key) {
     try {
       const kakao = await kakaoStores(center, radius, key)
       stores.push(...kakao.stores.map((s) => toStore(s, center, base.buildings)))
@@ -188,5 +190,26 @@ export async function defenseMap(center: LatLng): Promise<DefenseMap> {
   if (base.sbiz) stores.push(...base.sbiz)
   else notes.push('상가정보 가게 파일이 없어요 (npm run sbiz:shops -w server)')
 
-  return { origin: center, radiusM: radius, ...base.graph, stores, notes }
+  return { origin: center, radiusM: radius, ...base.graph, stores, buildings: plainBuildings(base.buildings, stores, radius), notes }
+}
+
+/** 가게가 붙지 않은 반경 안 건물 [가운데 x, 가운데 y, 높이] */
+function plainBuildings(buildings: Building[], stores: DefenseStore[], radius: number): number[] {
+  const used = new Set(stores.map((s) => s.building?.ring).filter((r) => r))
+  const out: number[] = []
+  for (const b of buildings) {
+    if (used.has(b.ring)) continue
+    let x = 0
+    let y = 0
+    const n = b.ring.length / 2
+    for (let k = 0; k < b.ring.length; k += 2) {
+      x += b.ring[k]
+      y += b.ring[k + 1]
+    }
+    x /= n
+    y /= n
+    if (x * x + y * y > radius * radius) continue
+    out.push(Math.round(x * 10) / 10, Math.round(y * 10) / 10, b.height)
+  }
+  return out
 }

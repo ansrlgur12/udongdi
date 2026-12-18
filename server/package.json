@@ -12,7 +12,8 @@
     "osm:tiles": "node --max-old-space-size=6144 --import tsx scripts/build-tiles.ts",
     "osm:shops": "node --max-old-space-size=6144 --env-file-if-exists=.env --import tsx scripts/build-shops.ts",
     "sbiz:shops": "node --env-file-if-exists=.env --import tsx scripts/build-sbiz.ts",
-    "terrain:prebuild": "tsx scripts/prebuild-terrain.ts"
+    "terrain:prebuild": "tsx scripts/prebuild-terrain.ts",
+    "sim": "node --env-file-if-exists=.env --import tsx scripts/simulate.ts"
   },
   "dependencies": {
     "@udongdi/shared": "^0.0.0",

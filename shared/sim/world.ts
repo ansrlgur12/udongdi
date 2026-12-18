@@ -1,0 +1,245 @@
+import type { DefenseMap, StoreKind } from '../types'
+import { isMajorRoad } from '../defense'
+
+/**
+ * 판이 도는 동네 (바뀌지 않는 것). 서버가 준 DefenseMap에서 한 번 만든다.
+ * 같은 DefenseMap이면 어느 기기에서든 똑같이 만들어지도록 사칙연산과 Math.sqrt만 쓴다
+ * (Math.hypot·sin·cos·pow는 기기마다 끝자리가 다를 수 있다).
+ */
+
+/** 길 위 한 점: 길(edge) 번호와 a 끝에서 걸어온 거리 (m) */
+export interface Pos {
+  e: number
+  o: number
+}
+
+export interface WorldStore {
+  kind: StoreKind
+  name: string
+  x: number
+  y: number
+  /** 가게에서 가장 가까운 길 위 점 (캐릭터가 점령하러 가는 곳, 몬스터가 때리러 가는 곳) */
+  access: Pos
+}
+
+export interface WorldBuilding {
+  x: number
+  y: number
+  height: number
+  access: Pos
+}
+
+export interface World {
+  map: DefenseMap
+  nodeCount: number
+  nodeX: Float64Array
+  nodeY: Float64Array
+  edgeA: Int32Array
+  edgeB: Int32Array
+  edgeLen: Float64Array
+  edgeMajor: Uint8Array
+  /** 길마다 선 점 [x, y, ...]과 a 끝에서 점까지 누적 길이 */
+  edgePts: Float64Array[]
+  edgeCum: Float64Array[]
+  /** 노드마다 붙은 길 번호 */
+  adj: Int32Array[]
+  entries: number[]
+  /** 맵 중심 노드 (캐릭터가 생겨나는 곳) */
+  center: number
+  stores: WorldStore[]
+  buildings: WorldBuilding[]
+  /** 길 토막 격자 (가까운 길 찾기) */
+  grid: Map<number, number[]>
+}
+
+/** 길에서 이보다 먼 가게·건물은 판에 쓰지 않는다 */
+export const ACCESS_MAX_M = 60
+const GRID_M = 50
+const SIZE_RANK: Record<StoreKind, number> = { small: 0, mid: 1, big: 2 }
+
+const gridKey = (cx: number, cy: number) => (cx + 1000) * 4096 + (cy + 1000)
+
+export function buildWorld(map: DefenseMap): World {
+  const nodeCount = map.nodes.length / 2
+  const nodeX = new Float64Array(nodeCount)
+  const nodeY = new Float64Array(nodeCount)
+  for (let i = 0; i < nodeCount; i++) {
+    nodeX[i] = map.nodes[i * 2]
+    nodeY[i] = map.nodes[i * 2 + 1]
+  }
+  const m = map.edges.length
+  const edgeA = new Int32Array(m)
+  const edgeB = new Int32Array(m)
+  const edgeLen = new Float64Array(m)
+  const edgeMajor = new Uint8Array(m)
+  const edgePts: Float64Array[] = []
+  const edgeCum: Float64Array[] = []
+  const deg = new Int32Array(nodeCount)
+  map.edges.forEach((e, i) => {
+    edgeA[i] = e.a
+    edgeB[i] = e.b
+    edgeMajor[i] = isMajorRoad(e.highway) ? 1 : 0
+    const pts = Float64Array.from(e.points)
+    const cum = new Float64Array(pts.length / 2)
+    for (let k = 1; k < cum.length; k++) {
+      const dx = pts[k * 2] - pts[k * 2 - 2]
+      const dy = pts[k * 2 + 1] - pts[k * 2 - 1]
+      cum[k] = cum[k - 1] + Math.sqrt(dx * dx + dy * dy)
+    }
+    edgePts.push(pts)
+    edgeCum.push(cum)
+    edgeLen[i] = cum[cum.length - 1]
+    deg[e.a]++
+    deg[e.b]++
+  })
+  const adj: Int32Array[] = Array.from({ length: nodeCount }, (_, i) => new Int32Array(deg[i]))
+  const fill = new Int32Array(nodeCount)
+  for (let i = 0; i < m; i++) {
+    adj[edgeA[i]][fill[edgeA[i]]++] = i
+    adj[edgeB[i]][fill[edgeB[i]]++] = i
+  }
+
+  // 길 토막 격자
+  const grid = new Map<number, number[]>()
+  edgePts.forEach((pts, e) => {
+    for (let k = 0; k + 3 < pts.length; k += 2) {
+      const x0 = Math.floor(Math.min(pts[k], pts[k + 2]) / GRID_M)
+      const x1 = Math.floor(Math.max(pts[k], pts[k + 2]) / GRID_M)
+      const y0 = Math.floor(Math.min(pts[k + 1], pts[k + 3]) / GRID_M)
+      const y1 = Math.floor(Math.max(pts[k + 1], pts[k + 3]) / GRID_M)
+      for (let cx = x0; cx <= x1; cx++)
+        for (let cy = y0; cy <= y1; cy++) {
+          const key = gridKey(cx, cy)
+          let list = grid.get(key)
+          if (!list) grid.set(key, (list = []))
+          list.push(e, k / 2)
+        }
+    }
+  })
+
+  let center = -1
+  let bestD = Infinity
+  for (let i = 0; i < nodeCount; i++) {
+    const d = nodeX[i] * nodeX[i] + nodeY[i] * nodeY[i]
+    if (d < bestD && adj[i].length > 0) {
+      bestD = d
+      center = i
+    }
+  }
+
+  const world: World = {
+    map,
+    nodeCount,
+    nodeX,
+    nodeY,
+    edgeA,
+    edgeB,
+    edgeLen,
+    edgeMajor,
+    edgePts,
+    edgeCum,
+    adj,
+    entries: map.entries.slice(),
+    center,
+    stores: [],
+    buildings: [],
+    grid,
+  }
+  world.stores = gameStores(world)
+  for (let i = 0; i < map.buildings.length; i += 3) {
+    const x = map.buildings[i]
+    const y = map.buildings[i + 1]
+    const near = nearestPos(world, x, y, ACCESS_MAX_M)
+    if (near) world.buildings.push({ x, y, height: map.buildings[i + 2], access: near.pos })
+  }
+  return world
+}
+
+/**
+ * 게임에 쓰는 가게: 상가정보가 있으면 상가정보, 없으면 OSM (카카오는 저장할 수 없어 안 쓴다).
+ * 한 건물에 가게가 여럿이면 가장 큰 것 하나만.
+ */
+function gameStores(world: World): WorldStore[] {
+  const all = world.map.stores
+  const source = all.some((s) => s.source === 'sbiz') ? 'sbiz' : 'osm'
+  const byBuilding = new Map<string, WorldStore>()
+  const loose: WorldStore[] = []
+  for (const s of all) {
+    if (s.source !== source) continue
+    const near = nearestPos(world, s.x, s.y, ACCESS_MAX_M)
+    if (!near) continue
+    const store: WorldStore = { kind: s.kind, name: s.name, x: s.x, y: s.y, access: near.pos }
+    if (!s.building) {
+      loose.push(store)
+      continue
+    }
+    const key = `${s.building.ring[0]},${s.building.ring[1]},${s.building.ring.length}`
+    const had = byBuilding.get(key)
+    if (!had || SIZE_RANK[store.kind] > SIZE_RANK[had.kind]) byBuilding.set(key, store)
+  }
+  return [...byBuilding.values(), ...loose]
+}
+
+/** (x, y)에서 가장 가까운 길 위 점. maxDist 안에 길이 없으면 null */
+export function nearestPos(world: World, x: number, y: number, maxDist: number): { pos: Pos; dist: number; x: number; y: number } | null {
+  let best: { pos: Pos; dist: number; x: number; y: number } | null = null
+  let bestD2 = maxDist * maxDist
+  const r = Math.ceil(maxDist / GRID_M)
+  const cx = Math.floor(x / GRID_M)
+  const cy = Math.floor(y / GRID_M)
+  for (let gx = cx - r; gx <= cx + r; gx++)
+    for (let gy = cy - r; gy <= cy + r; gy++) {
+      const list = world.grid.get(gridKey(gx, gy))
+      if (!list) continue
+      for (let i = 0; i < list.length; i += 2) {
+        const e = list[i]
+        const k = list[i + 1]
+        const pts = world.edgePts[e]
+        const ax = pts[k * 2]
+        const ay = pts[k * 2 + 1]
+        const sx = pts[k * 2 + 2] - ax
+        const sy = pts[k * 2 + 3] - ay
+        const len2 = sx * sx + sy * sy
+        let t = len2 > 0 ? ((x - ax) * sx + (y - ay) * sy) / len2 : 0
+        t = t < 0 ? 0 : t > 1 ? 1 : t
+        const qx = ax + sx * t
+        const qy = ay + sy * t
+        const d2 = (x - qx) * (x - qx) + (y - qy) * (y - qy)
+        if (d2 < bestD2 || (d2 === bestD2 && best && e < best.pos.e)) {
+          bestD2 = d2
+          const cum = world.edgeCum[e]
+          best = { pos: { e, o: cum[k] + (cum[k + 1] - cum[k]) * t }, dist: Math.sqrt(d2), x: qx, y: qy }
+        }
+      }
+    }
+  return best
+}
+
+/** 길 위 점의 좌표 */
+export function posXY(world: World, e: number, o: number, out: { x: number; y: number }) {
+  const cum = world.edgeCum[e]
+  const pts = world.edgePts[e]
+  let lo = 0
+  let hi = cum.length - 1
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1
+    if (cum[mid] <= o) lo = mid
+    else hi = mid
+  }
+  const seg = cum[hi] - cum[lo]
+  const t = seg > 0 ? (o - cum[lo]) / seg : 0
+  out.x = pts[lo * 2] + (pts[hi * 2] - pts[lo * 2]) * t
+  out.y = pts[lo * 2 + 1] + (pts[hi * 2 + 1] - pts[lo * 2 + 1]) * t
+}
+
+/** 길 위 점에서 길 방향 (단위 벡터) */
+export function edgeDir(world: World, e: number, o: number): { dx: number; dy: number } {
+  const cum = world.edgeCum[e]
+  const pts = world.edgePts[e]
+  let k = 0
+  while (k + 2 < cum.length && cum[k + 1] < o) k++
+  const dx = pts[k * 2 + 2] - pts[k * 2]
+  const dy = pts[k * 2 + 3] - pts[k * 2 + 1]
+  const l = Math.sqrt(dx * dx + dy * dy) || 1
+  return { dx: dx / l, dy: dy / l }
+}

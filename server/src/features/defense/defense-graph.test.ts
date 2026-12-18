@@ -28,7 +28,7 @@ class Roads {
 
   map(radius = 2000): DefenseMap {
     const g = buildDefenseGraph(this.positions, this.segments, radius)
-    return { origin: { lat: 37.5, lng: 127 }, radiusM: radius, ...g, stores: [], notes: [] }
+    return { origin: { lat: 37.5, lng: 127 }, radiusM: radius, ...g, stores: [], buildings: [], notes: [] }
   }
 }
 

@@ -13,6 +13,11 @@ export interface DefenseMap {
   /** 맵 외곽 원과 길이 만나는 노드 번호. 몬스터는 여기서 들어온다 */
   entries: number[]
   stores: DefenseStore[]
+  /**
+   * 가게가 없는 일반 건물 (타워·병영 후보) [가운데 x, 가운데 y, 높이(m), ...]. 반경 안만.
+   * 3D로 그리는 건물 윤곽은 지도 타일에 있다
+   */
+  buildings: number[]
   /** 데이터가 빠진 이유 등 개발용 알림 (예: 카카오 키 없음) */
   notes: string[]
 }

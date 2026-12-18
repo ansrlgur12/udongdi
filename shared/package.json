@@ -7,7 +7,8 @@
     "./types": "./types/index.ts",
     "./config": "./config/index.ts",
     "./geo": "./geo/index.ts",
-    "./defense": "./defense/index.ts"
+    "./defense": "./defense/index.ts",
+    "./sim": "./sim/index.ts"
   },
   "scripts": {
     "typecheck": "tsc -p ."
