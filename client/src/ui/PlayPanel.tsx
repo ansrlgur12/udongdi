@@ -48,7 +48,7 @@ export function PlayPanel() {
   const insets = useSafeAreaInsets()
   const closePlay = useGame((s) => s.closePlay)
   const center = useGame((s) => s.center)
-  const { status, error, snap, tool, selected, speed, toast, setTool, trainTroop, deselect, nextSpeed, restart, start } = usePlay()
+  const { status, error, snap, tool, selected, speed, toast, confirm, confirmPlan, cancelPlan, setTool, trainTroop, deselect, nextSpeed, restart, start } = usePlay()
 
   // 알림은 잠깐 보이고 사라진다
   const [shownToast, setShownToast] = useState<string | null>(null)
@@ -134,7 +134,22 @@ export function PlayPanel() {
             <Text style={styles.hint}>{hint(tool, snap.hasBase)}</Text>
           )}
 
-          {selected >= 0 ? (
+          {confirm ? (
+            <View style={styles.confirm}>
+              <Text style={styles.confirmTitle}>{confirm.title}</Text>
+              <Text style={styles.small}>지도에 주황색으로 표시한 곳이 맞나요? 다른 곳을 탭하면 옮겨요</Text>
+              <View style={styles.row}>
+                <GameButton style={styles.half} label="취소" color="white" size="sm" onPress={() => (playEffect('tap'), cancelPlan())} />
+                <GameButton
+                  style={styles.half}
+                  label={confirm.action}
+                  color={confirm.mark.type === 'barricade' && confirm.mark.remove ? 'red' : 'green'}
+                  size="sm"
+                  onPress={() => (playEffect('tap'), confirmPlan())}
+                />
+              </View>
+            </View>
+          ) : selected >= 0 ? (
             <View style={styles.row}>
               <GameButton style={styles.grow} label={`병력 뽑기 ${SIM.troop.cost}`} sub={snap.queue > 0 ? `대기 ${snap.queue}` : undefined} color="green" size="sm" onPress={() => (playEffect('tap'), trainTroop())} />
               <GameButton label="닫기" color="white" size="sm" onPress={deselect} />
@@ -186,6 +201,8 @@ const styles = StyleSheet.create({
   hint: { fontFamily: FONT.body, fontSize: 13, color: '#5b6593', textAlign: 'center' },
   body: { fontFamily: FONT.body, fontSize: 14, color: INK, textAlign: 'center' },
   error: { fontFamily: FONT.body, fontSize: 14, color: '#dc2626', textAlign: 'center' },
+  confirm: { gap: 6, padding: 10, borderRadius: 16, borderWidth: BORDER, borderBottomWidth: LIP, borderColor: INK, backgroundColor: '#fff7ed' },
+  confirmTitle: { fontFamily: FONT.button, fontSize: 16, color: INK, textAlign: 'center' },
   tool: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 14, borderWidth: BORDER, borderBottomWidth: LIP, borderColor: INK, backgroundColor: '#ffffff' },
   toolOn: { backgroundColor: '#2563eb' },
   toolLabel: { fontFamily: FONT.button, fontSize: 14, color: INK },

@@ -152,6 +152,51 @@ const Structures = memo(function Structures({ world, width }: { world: World; wi
   )
 })
 
+const PREVIEW_MAT = new MeshBasicMaterial({ color: '#f97316', depthTest: false, depthWrite: false, transparent: true, opacity: 0.95 })
+const REMOVE_MAT = new MeshBasicMaterial({ color: '#ef4444', depthTest: false, depthWrite: false, transparent: true, opacity: 0.95 })
+const GHOST_MAT = new MeshBasicMaterial({ color: '#f97316', depthTest: false, depthWrite: false, transparent: true, opacity: 0.55 })
+
+/** 확인 창에 올린 자리: 주황 윤곽(철거는 빨강)과 지을 것의 반투명 모양 */
+const Preview = memo(function Preview({ world, width }: { world: World; width: number }) {
+  const plan = usePlay((s) => s.confirm)
+  const shape = useMemo(() => {
+    if (!plan) return null
+    const m = plan.mark
+    if (m.type === 'barricade') {
+      const [x1, y1, x2, y2] = m.ends
+      return { geometry: buildRibbon([[{ x: x1, y: y1 }, { x: x2, y: y2 }]], Math.max(6, width * 2.2), LIFT + 1), remove: m.remove, ghost: null }
+    }
+    const segs: Array<[Vec2, Vec2]> = []
+    let h = 0
+    let at: { x: number; y: number } | null = null
+    if (m.type === 'store') {
+      const st = world.stores[m.store]
+      if (st.building) ringSegs(st.building.ring, segs)
+      else ringSegs([st.x - 8, st.y - 8, st.x + 8, st.y - 8, st.x + 8, st.y + 8, st.x - 8, st.y + 8], segs)
+      h = st.building?.height ?? 0
+    } else {
+      const b = world.buildings[m.building]
+      if (m.ring) ringSegs(m.ring, segs)
+      else ringSegs([b.x - 6, b.y - 6, b.x + 6, b.y - 6, b.x + 6, b.y + 6, b.x - 6, b.y + 6], segs)
+      h = b.height
+      at = { x: b.x, y: b.y }
+    }
+    const geometry = buildRibbon(segs, Math.max(3, width * 1.8), LIFT + 1, undefined, (x, y, hint) => heightAt(x, y, hint) + h)
+    const ghost = at && m.type !== 'store' ? { kind: m.type, x: at.x, y: at.y, h: heightAt(at.x, at.y) + h } : null
+    return { geometry, remove: false, ghost }
+  }, [plan, world, width])
+  useEffect(() => () => shape?.geometry.dispose(), [shape])
+  if (!shape) return null
+  return (
+    <>
+      <mesh geometry={shape.geometry} material={shape.remove ? REMOVE_MAT : PREVIEW_MAT} renderOrder={15} frustumCulled={false} />
+      {shape.ghost && (
+        <mesh geometry={shape.ghost.kind === 'tower' ? TOWER_GEO : BARRACKS_GEO} material={GHOST_MAT} renderOrder={16} position={[shape.ghost.x, shape.ghost.h, -shape.ghost.y]} />
+      )}
+    </>
+  )
+})
+
 const TOWER_GEO = (() => {
   const g = new CylinderGeometry(2.5, 3.5, 14, 8)
   g.translate(0, 7, 0)
@@ -309,6 +354,7 @@ export const PlayLayer = memo(function PlayLayer({ rig }: { rig: CameraRig }) {
   return (
     <>
       <Structures world={world} width={width} />
+      <Preview world={world} width={width} />
       <Units world={world} rig={rig} />
     </>
   )
