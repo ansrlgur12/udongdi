@@ -48,6 +48,8 @@ export interface PlayerState {
   tier: number
   /** 게임 밖 연구소 단계 (판을 시작할 때 정해져 판 안에서는 바뀌지 않는다) */
   lab: Record<LabItem, number>
+  /** 본진 무료 병력이 모이는 곳 (없으면 본진 앞). 예전 저장에는 없다 */
+  baseRally?: Point | null
 }
 
 /** 판 안 숫자 연구 (바리게이트 한도와 +5% 항목들) */
@@ -178,7 +180,10 @@ export type Command =
   | { tick: number; player: number; kind: 'tower'; building: number }
   | { tick: number; player: number; kind: 'barracks'; building: number }
   | { tick: number; player: number; kind: 'troop'; building: number }
+  /** 병력이 모이는 곳: building은 병영 번호, -1이면 본진 무료 병력 */
   | { tick: number; player: number; kind: 'rally'; building: number; x: number; y: number }
+  /** 모이는 곳을 지운다 (병영 앞·본진 앞으로 돌아간다) */
+  | { tick: number; player: number; kind: 'rallyHome'; building: number }
   | { tick: number; player: number; kind: 'research'; item: ResearchItem }
   | { tick: number; player: number; kind: 'worker' }
   | { tick: number; player: number; kind: 'repair'; target: number }
@@ -497,10 +502,26 @@ export function applyCommand(game: Game, cmd: Command): boolean {
       return true
     }
     case 'rally': {
-      const b = state.buildings[cmd.building]
-      if (!b || b.kind !== 2 || b.owner !== cmd.player || !finite(cmd.x, cmd.y) || !inMap(world, cmd.x, cmd.y)) return false
+      if (!finite(cmd.x, cmd.y) || !inMap(world, cmd.x, cmd.y)) return false
       if (world.nav.solid[cellOf(world.nav, cmd.x, cmd.y)]) return false
+      if (cmd.building === -1) {
+        if (p.base < 0) return false
+        p.baseRally = { x: cmd.x, y: cmd.y }
+        return true
+      }
+      const b = state.buildings[cmd.building]
+      if (!b || b.kind !== 2 || b.owner !== cmd.player) return false
       b.rally = { x: cmd.x, y: cmd.y }
+      return true
+    }
+    case 'rallyHome': {
+      if (cmd.building === -1) {
+        p.baseRally = null
+        return true
+      }
+      const b = state.buildings[cmd.building]
+      if (!b || b.kind !== 2 || b.owner !== cmd.player) return false
+      b.rally = null
       return true
     }
     case 'research': {
@@ -1451,6 +1472,8 @@ function troopHome(game: Game, t: TroopState): Point | null {
   const { state, world } = game
   if (t.home >= 0) return state.buildings[t.home].rally ?? buildingDoor(world, t.home)
   const store = -1 - t.home
+  const rally = state.players[t.owner]?.baseRally
+  if (rally) return rally
   return world.stores[store] ? storeDoor(world, store) : null
 }
 

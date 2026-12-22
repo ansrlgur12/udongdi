@@ -130,6 +130,28 @@ describe('판 계산 엔진', () => {
     expect(game.state.tick / 10).toBeLessThan(6)
   })
 
+  it('본진 무료 병력도 모이는 곳을 옮기고(-1), 지우면 본진 앞으로 돌아간다', () => {
+    const game = createGame(world, { seed: 1 })
+    const s = game.state
+    expect(applyCommand(game, { tick: 0, player: 0, kind: 'rally', building: -1, x: 0, y: 0 })).toBe(false)
+    applyCommand(game, { tick: 0, player: 0, kind: 'capture', store: 0 })
+    runUntil(game, () => s.players[0].base >= 0)
+    const t = s.troops[0]
+    const start = { x: t.x, y: t.y }
+    // 열린 땅 한 곳: 지금 병력 자리에서 조금 떨어진 길 위 칸
+    const target = { x: Math.round(start.x + 30), y: Math.round(start.y) }
+    if (!applyCommand(game, { tick: s.tick, player: 0, kind: 'rally', building: -1, x: target.x, y: target.y })) {
+      target.x = Math.round(start.x)
+      target.y = Math.round(start.y + 30)
+      expect(applyCommand(game, { tick: s.tick, player: 0, kind: 'rally', building: -1, x: target.x, y: target.y })).toBe(true)
+    }
+    for (let i = 0; i < 200; i++) step(game, [])
+    expect(Math.hypot(t.x - target.x, t.y - target.y)).toBeLessThan(3)
+    expect(applyCommand(game, { tick: s.tick, player: 0, kind: 'rallyHome', building: -1 })).toBe(true)
+    for (let i = 0; i < 200; i++) step(game, [])
+    expect(Math.hypot(t.x - start.x, t.y - start.y)).toBeLessThan(3)
+  })
+
   it('추가 점령은 돈이 들고, 무너지면 회색이 되어 인컴이 끊기고, 다시 들어가면 공짜로 되찾는다', () => {
     const game = createGame(world, { seed: 1 })
     const s = game.state

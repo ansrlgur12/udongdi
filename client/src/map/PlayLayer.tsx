@@ -17,12 +17,13 @@ import {
   PointsMaterial,
   Shape,
   ShapeGeometry,
+  RingGeometry,
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { StoreKind, Vec2 } from '@udongdi/shared/types'
 import type { World } from '@udongdi/shared/sim'
 import { useGame } from '../store/game'
-import { placingEnds, prevXY, storeRing, usePlay, type MenuMark } from '../store/play'
+import { placingEnds, prevXY, storeRing, troopGroup, usePlay, type MenuMark } from '../store/play'
 import { inBuildRange } from '@udongdi/shared/sim'
 import { buildingRing } from './buildingOutline'
 import { buildRibbon } from './RoadMesh'
@@ -362,7 +363,35 @@ const Structures = memo(function Structures({ world, width }: { world: World; wi
         />
       ))}
       {built.map((t) => t.kind === 3 && <Fire key={`f${t.i}`} x={t.x} y={t.y} h={t.h} />)}
-      {built.map((t) => t.rally && <mesh key={`r${t.i}`} geometry={RALLY_GEO} material={RALLY_MAT} position={[t.rally.x, t.rally.h, -t.rally.y]} />)}
+    </>
+  )
+})
+
+/**
+ * 병력이 모이는 깃발: 늘 보이지 않고, 그 병영 메뉴를 열었거나 그 부대를 골라 갈 곳을 고를 때만.
+ * 본진 무료 병력은 모이는 곳을 옮겼을 때만 깃발이 있다
+ */
+const RallyFlags = memo(function RallyFlags() {
+  const version = usePlay((s) => s.version)
+  const from = usePlay((s) => s.rallyFrom)
+  const menuBuilding = usePlay((s) => (s.menu?.mark?.type === 'building' ? s.menu.mark.building : null))
+  const flags = useMemo(() => {
+    const game = usePlay.getState().game
+    if (!game) return []
+    const show = new Set<number>(from ?? [])
+    if (menuBuilding !== null) show.add(menuBuilding)
+    const out: Array<{ key: string; x: number; y: number }> = []
+    for (const g of show) {
+      const r = g < 0 ? game.state.players[0].baseRally : game.state.buildings[g]?.kind === 2 && game.state.buildings[g].owner === 0 ? game.state.buildings[g].rally : null
+      if (r) out.push({ key: `${g}`, x: r.x, y: r.y })
+    }
+    return out
+  }, [version, from, menuBuilding])
+  return (
+    <>
+      {flags.map((f) => (
+        <mesh key={f.key} geometry={RALLY_GEO} material={RALLY_MAT} position={[f.x, heightAt(f.x, f.y), -f.y]} />
+      ))}
     </>
   )
 })
@@ -407,6 +436,13 @@ const Preview = memo(function Preview({ world, width }: { world: World; width: n
   if (!shape) return null
   return <mesh geometry={shape.geometry} material={shape.remove ? MATS.remove : MATS.preview} renderOrder={15} frustumCulled={false} />
 })
+
+/** 고른 병사 발밑 고리 (바닥에 눕힌 링, 반지름 1) */
+const PICK_RING_GEO = (() => {
+  const g = new RingGeometry(0.75, 1, 20)
+  g.rotateX(-Math.PI / 2)
+  return g
+})()
 
 /** 건물 번호 → 윤곽 (지도 타일에서 찾은 것, 없으면 가운데 네모) */
 const ringCache = new WeakMap<World, Map<number, number[]>>()
@@ -479,6 +515,15 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
       monsters: make(geos.monster, MONSTER_CAP),
       bosses: make(geos.boss, BOSS_CAP),
       troops: make(geos.troop, TROOP_CAP),
+      picked: (() => {
+        // 고른 부대 발밑 초록 고리 (건물에 가려지지 않게 위에 그린다)
+        const m = new InstancedMesh(PICK_RING_GEO, MATS.hint, TROOP_CAP)
+        m.instanceMatrix.setUsage(DynamicDrawUsage)
+        m.frustumCulled = false
+        m.renderOrder = 19
+        m.count = 0
+        return m
+      })(),
       workers: make(geos.worker, WORKER_CAP),
       player: make(geos.hero, 2),
       dots,
@@ -609,6 +654,30 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
       write(meshes.troops, i, p.x, p.y, p.dx, p.dy, (far ? 5 : 1.4) * (1 + (troops[i].tier - 1) * 0.18), p.moving, p.lift)
     }
     meshes.troops.count = tn
+    // 고른 부대 표시
+    const from = usePlay.getState().rallyFrom
+    let pn = 0
+    if (from) {
+      const pm = meshes.picked.instanceMatrix.array as Float32Array
+      for (let i = 0; i < tn; i++) {
+        const t = troops[i]
+        if (t.owner !== 0 || !from.includes(troopGroup(t.home))) continue
+        const p = place(t, null, t.x, t.y)
+        const sc = far ? 4 : 1.6
+        const o = pn * 16
+        pm.fill(0, o, o + 16)
+        pm[o] = sc
+        pm[o + 5] = 1
+        pm[o + 10] = sc
+        pm[o + 12] = p.x
+        pm[o + 13] = heightAt(p.x, p.y) + 0.3
+        pm[o + 14] = -p.y
+        pm[o + 15] = 1
+        pn++
+      }
+    }
+    meshes.picked.count = pn
+    meshes.picked.instanceMatrix.needsUpdate = true
     meshes.troops.instanceMatrix.needsUpdate = true
 
     const workers = state.workers
@@ -637,6 +706,7 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
       <primitive object={meshes.monsters} />
       <primitive object={meshes.bosses} />
       <primitive object={meshes.troops} />
+      <primitive object={meshes.picked} />
       <primitive object={meshes.workers} />
       <primitive object={meshes.player} />
       <primitive object={meshes.dots} />
@@ -664,6 +734,7 @@ export const PlayLayer = memo(function PlayLayer({ rig }: { rig: CameraRig }) {
       <Structures world={world} width={width} />
       <Preview world={world} width={width} />
       <BuildHints world={world} width={width} />
+      <RallyFlags />
       <Units world={world} rig={rig} />
       <PlayEffects />
     </>

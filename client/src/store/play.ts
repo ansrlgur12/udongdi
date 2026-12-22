@@ -196,8 +196,11 @@ interface PlayStore {
   speed: Speed
   toast: { text: string; id: number } | null
   menu: Menu | null
-  /** 병력 이동: 이 병영의 병력이 갈 곳을 고르는 중 (다음 탭한 곳으로) */
-  rallyFrom: number | null
+  /**
+   * 병력 이동: 고른 부대들이 갈 곳을 고르는 중 (다음 탭한 곳으로). 부대 = 병영 번호, -1은 본진 무료 병력.
+   * 병사를 탭하면 그 부대, "병력 이동" 버튼은 내 부대 전부
+   */
+  rallyFrom: number[] | null
   /** 바리게이트를 놓는 중 (탭하면 자리를 옮긴다) */
   placing: Placing | null
   /**
@@ -223,6 +226,10 @@ interface PlayStore {
   choose: (option: MenuOption) => void
   closeMenu: () => void
   cancelRally: () => void
+  /** 내 병력 전부를 고른다 (갈 곳을 탭하면 다 그리로) */
+  pickAllTroops: () => void
+  /** 고른 부대를 원래 자리(병영 앞·본진 앞)로 */
+  rallyHome: () => void
   /** 바리게이트 놓기: 돌리기(도), 길이(m) 바꾸기, 놓기, 그만 */
   /** 바리게이트 그리기를 시작한다 (아래 버튼) */
   placeBegin: () => void
@@ -241,6 +248,24 @@ interface PlayStore {
 
 export type PlayMode = 'watch' | 'edit'
 export type BuildTool = 'tower' | 'barracks'
+
+/** 병사가 속한 부대: 병영 번호, 본진 무료 병력은 -1 */
+export function troopGroup(home: number): number {
+  return home >= 0 ? home : -1
+}
+
+/** 내 병력이 있는(또는 뽑을 수 있는) 부대 전부 */
+function myGroups(state: GameState): number[] {
+  const out: number[] = []
+  state.buildings.forEach((b, i) => {
+    if (b.kind === 2 && b.owner === 0) out.push(i)
+  })
+  if (state.troops.some((t) => t.owner === 0 && t.home < 0)) out.push(-1)
+  return out
+}
+
+/** 병사를 탭했다고 보는 거리 (m) */
+const TROOP_TAP_M = 6
 
 /** 그리기용: 틱 직전 위치 (보간). 판 상태에 넣지 않는다 (해시가 바뀌면 안 되니까) */
 export const prevXY = new WeakMap<object, { x: number; y: number }>()
@@ -305,6 +330,8 @@ function structureSig(state: GameState): string {
   state.buildings.forEach((b, i) => {
     if (b.kind !== 0) s += `${i}:${b.kind}:${b.rally ? `${b.rally.x}/${b.rally.y}` : ''},`
   })
+  const br = state.players[0]?.baseRally
+  if (br) s += `|${br.x}/${br.y}`
   return s
 }
 
@@ -621,8 +648,29 @@ export const usePlay = create<PlayStore>((set, get) => {
       if (from !== null) {
         if (world.nav.solid[cellOf(world.nav, x, y)]) return say('건물 밖 땅을 탭해 주세요')
         set({ rallyFrom: null })
-        if (queue({ kind: 'rally', building: from, x: round1(x), y: round1(y) }, '병영이 없어져서 보낼 수 없어요')) say('병력이 그리로 가요')
+        let sent = 0
+        for (const g of from) if (queue({ kind: 'rally', building: g, x: round1(x), y: round1(y) }, '병영이 없어져서 보낼 수 없어요')) sent++
+        if (sent > 0) say('병력이 그리로 가요')
         return
+      }
+      // 0. 내 병사를 탭: 그 부대를 고른다 (다음 탭한 곳으로 간다)
+      if (!get().placing) {
+        let hit = -1
+        let hitD = TROOP_TAP_M * TROOP_TAP_M
+        state.troops.forEach((t, i) => {
+          if (t.owner !== 0 || t.hp <= 0) return
+          const d = (t.x - x) * (t.x - x) + (t.y - y) * (t.y - y)
+          if (d < hitD) {
+            hitD = d
+            hit = i
+          }
+        })
+        if (hit >= 0) {
+          const g = troopGroup(state.troops[hit].home)
+          const n = state.troops.filter((t) => t.owner === 0 && troopGroup(t.home) === g).length
+          set({ menu: null, rallyFrom: [g] })
+          return say(`${g < 0 ? '본진 병력' : '이 병영 병력'} ${n}명 · 갈 곳을 탭하세요`)
+        }
       }
       // 0. 바리게이트를 그리는 중: 첫 탭은 시작점, 다음 탭은 끝점
       const placing = get().placing
@@ -711,7 +759,7 @@ export const usePlay = create<PlayStore>((set, get) => {
       if (!game) return
       if (option.disabled) return say(option.disabled)
       if (option.pickRally !== undefined) {
-        set({ menu: null, rallyFrom: option.pickRally })
+        set({ menu: null, rallyFrom: [option.pickRally] })
         return say('병력이 갈 곳을 탭하세요')
       }
       if (option.place) {
@@ -738,6 +786,20 @@ export const usePlay = create<PlayStore>((set, get) => {
 
     closeMenu: () => set({ menu: null }),
     cancelRally: () => set({ rallyFrom: null }),
+    pickAllTroops() {
+      const game = get().game
+      if (!game) return
+      const groups = myGroups(game.state)
+      if (groups.length === 0) return say('움직일 병력이 없어요')
+      set({ menu: null, placing: null, rallyFrom: groups })
+    },
+    rallyHome() {
+      const from = get().rallyFrom
+      if (!from) return
+      set({ rallyFrom: null })
+      for (const g of from) queue({ kind: 'rallyHome', building: g }, '병영이 없어져서 돌려보낼 수 없어요')
+      say('병력이 원래 자리로 돌아가요')
+    },
 
     placeBegin() {
       const game = get().game

@@ -41,7 +41,7 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
   const closePlay = useGame((s) => s.closePlay)
   const center = useGame((s) => s.center)
   const { status, error, snap, speed, toast, menu, rallyFrom, placing, choose, closeMenu, cancelRally, nextSpeed, restart, retry, steer } = usePlay()
-  const { placeBegin, placeRotate, placeLength, placeConfirm, placeCancel, mode, tool, setMode, setTool } = usePlay()
+  const { placeBegin, placeRotate, placeLength, placeConfirm, placeCancel, mode, tool, setMode, setTool, pickAllTroops, rallyHome } = usePlay()
 
   // 알림은 잠깐 보이고 사라진다
   const [shownToast, setShownToast] = useState<string | null>(null)
@@ -146,7 +146,10 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
       {rallyFrom !== null && !over && (
         <View style={styles.rallyWrap} pointerEvents="box-none">
           <View style={styles.rallyBar}>
-            <Text style={styles.rallyText}>병력이 갈 곳을 탭하세요</Text>
+            <Text style={styles.rallyText}>{rallyFrom.length > 1 ? '내 병력 전부' : rallyFrom[0] < 0 ? '본진 병력' : '이 병영 병력'} · 갈 곳을 탭하세요</Text>
+            <Pressable onPress={rallyHome} hitSlop={8}>
+              <Text style={styles.rallyHome}>원래 자리</Text>
+            </Pressable>
             <Pressable onPress={cancelRally} hitSlop={8}>
               <Text style={styles.rallyCancel}>취소</Text>
             </Pressable>
@@ -238,6 +241,9 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
             />
           </>
         )}
+        {!over && !placing && (snap?.troops ?? 0) > 0 && (
+          <GameButton label="병력 이동" color="green" size="sm" onPress={() => (playEffect('tap'), pickAllTroops())} />
+        )}
         {!over && !placing && (
           <GameButton
             label={mode === 'edit' ? '편집 끝' : '편집'}
@@ -309,6 +315,7 @@ const styles = StyleSheet.create({
   rallyWrap: { position: 'absolute', left: 0, right: 0, top: 110, alignItems: 'center' },
   rallyBar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, borderWidth: BORDER, borderColor: INK, backgroundColor: '#ccfbf1' },
   rallyText: { fontFamily: FONT.button, fontSize: 14, color: INK },
+  rallyHome: { fontFamily: FONT.button, fontSize: 14, color: '#0f766e' },
   rallyCancel: { fontFamily: FONT.button, fontSize: 14, color: '#b91c1c' },
   toastWrap: { position: 'absolute', left: 0, right: 0, top: 150, alignItems: 'center' },
   toast: { fontFamily: FONT.button, fontSize: 14, color: '#ffffff', backgroundColor: 'rgba(23,28,58,0.85)', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, overflow: 'hidden' },
