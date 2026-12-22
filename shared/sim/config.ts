@@ -53,6 +53,9 @@ export const SIM = {
     /** [제안] 맞은 뒤 이 시간(초)이 지나야 회복한다 (몇 마리만 붙어도 결국 부서지게) */
     regenDelay: 5,
     refund: 0.75,
+    /** 레벨업: 2~5레벨로 올리는 값 (기획서). 레벨마다 체력 1.6배 */
+    levelCosts: [75, 110, 160, 240],
+    levelHp: 1.6,
   },
 
   tower: { cost: 120, damage: 20, cooldown: 1, range: 35, hp: 600 },
@@ -64,9 +67,34 @@ export const SIM = {
   /** 본진을 고르면 무료로 받는 병력 */
   freeTroops: 1,
 
-  /** [제안] 판 안 연구 (본진에서). 할 때마다 비용이 growth배 */
+  /**
+   * 판 안 연구 (본진에서). 할 때마다 비용이 growth배, 상한 없음.
+   * 숫자 연구는 한 번에 효과 +5% (기획서: 첫 비용 50, 1.4배씩). 바리게이트 한도는 [제안]
+   */
   research: {
     barricades: { cost: 100, growth: 1.5 },
+    troopDamage: { cost: 50, growth: 1.4 },
+    troopRate: { cost: 50, growth: 1.4 },
+    towerDamage: { cost: 50, growth: 1.4 },
+    towerRate: { cost: 50, growth: 1.4 },
+    income: { cost: 50, growth: 1.4 },
+    regen: { cost: 50, growth: 1.4 },
+    barricadeHp: { cost: 50, growth: 1.4 },
+  },
+  /** 숫자 연구 한 단계 효과 */
+  researchStep: 0.05,
+  /** 티어 해금 연구: 2티어 300, 3티어 800. 티어가 오르면 병력·타워 공격력과 병력 체력 2배, 가격 2배 */
+  tiers: { costs: [300, 800], power: 2, price: 2 },
+
+  /**
+   * 게임 밖 연구소 (5단계씩). 퍼센트 항목은 단계마다 3%, 시작 돈 +10, 무료 병력 +1 (기획서)
+   */
+  lab: {
+    costs: [50, 100, 200, 400, 800],
+    maxLevel: 5,
+    percent: 0.03,
+    startMoney: 10,
+    freeTroops: 1,
   },
 
   /** 걸어 다니는 칸 지도 */

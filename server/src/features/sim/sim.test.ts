@@ -14,6 +14,9 @@ import {
   SIM,
   simulate,
   step,
+  bossStats,
+  towerDamage,
+  troopCost,
   workerCount,
   type Game,
 } from '@udongdi/shared/sim'
@@ -369,6 +372,51 @@ describe('판 계산 엔진', () => {
     s.bossPending = 0
     runUntil(game, () => workerCount(s, 0) < SIM.worker.limit, 600)
     expect(workerCount(s, 0)).toBeLessThan(SIM.worker.limit)
+  })
+
+  it('바리게이트 레벨업: 5레벨까지, 레벨마다 체력 1.6배, 철거하면 들인 돈의 75%', () => {
+    const game = createGame(world, { seed: 1 })
+    const s = game.state
+    const p = s.players[0]
+    p.money = 10_000
+    expect(applyCommand(game, { tick: 0, player: 0, kind: 'barricade', x1: 60, y1: 30, x2: 80, y2: 30 })).toBe(true)
+    const b = s.barricades[0]
+    for (let lv = 2; lv <= 5; lv++) expect(applyCommand(game, { tick: 0, player: 0, kind: 'upgrade', barricade: 0 })).toBe(true)
+    expect(applyCommand(game, { tick: 0, player: 0, kind: 'upgrade', barricade: 0 })).toBe(false)
+    expect(b.level).toBe(5)
+    expect(b.maxHp).toBeCloseTo(SIM.barricade.hp * 1.6 ** 4, 6)
+    expect(b.spent).toBe(50 + 75 + 110 + 160 + 240)
+    const before = p.money
+    applyCommand(game, { tick: 0, player: 0, kind: 'demolish', barricade: 0 })
+    expect(p.money - before).toBe(Math.floor(635 * 0.75))
+  })
+
+  it('판 안 연구와 티어, 연구소 단계, 인피니티 보스', () => {
+    const game = createGame(world, { seed: 1, lab: { startMoney: 2, freeTroops: 1, income: 5 } })
+    const s = game.state
+    const p = s.players[0]
+    expect(p.money).toBe(SIM.startMoney + 20)
+    expect(applyCommand(game, { tick: 0, player: 0, kind: 'research', item: 'towerDamage' })).toBe(false)
+    applyCommand(game, { tick: 0, player: 0, kind: 'capture', store: 0 })
+    runUntil(game, () => p.base >= 0)
+    expect(s.troops).toHaveLength(2)
+    p.money = 10_000
+    expect(towerDamage(p)).toBe(SIM.tower.damage)
+    expect(applyCommand(game, { tick: s.tick, player: 0, kind: 'research', item: 'towerDamage' })).toBe(true)
+    expect(towerDamage(p)).toBeCloseTo(SIM.tower.damage * 1.05, 6)
+    expect(applyCommand(game, { tick: s.tick, player: 0, kind: 'research', item: 'tier' })).toBe(true)
+    expect(applyCommand(game, { tick: s.tick, player: 0, kind: 'research', item: 'tier' })).toBe(true)
+    expect(applyCommand(game, { tick: s.tick, player: 0, kind: 'research', item: 'tier' })).toBe(false)
+    expect(p.tier).toBe(3)
+    expect(troopCost(p)).toBe(SIM.troop.cost * 4)
+    expect(towerDamage(p)).toBeCloseTo(SIM.tower.damage * 4 * 1.05, 6)
+    // 인컴: 연구소 5단계 +15%
+    const m0 = p.money
+    step(game)
+    expect(p.money - m0).toBeCloseTo(SIM.stores.small.income * 1.15 * 0.1, 6)
+    expect(bossStats(10)?.hp).toBe(3000)
+    expect(bossStats(15)).toBeNull()
+    expect(bossStats(30)!.hp).toBeGreaterThan(12000)
   })
 
   it('같은 시드와 명령 기록이면 몇 번을 돌려도 마지막 해시가 같다', () => {

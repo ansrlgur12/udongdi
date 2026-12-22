@@ -42,9 +42,20 @@ export interface PlayerState {
   /** 점령하는 가게 (없으면 -1)와 가게 가까이 머문 시간 */
   capturing: number
   captureTime: number
-  /** 판 안 연구 단계 */
-  research: { barricades: number }
+  /** 판 안 숫자 연구 단계 */
+  research: Record<StatResearch, number>
+  /** 병력·타워 티어 (1~3) */
+  tier: number
+  /** 게임 밖 연구소 단계 (판을 시작할 때 정해져 판 안에서는 바뀌지 않는다) */
+  lab: Record<LabItem, number>
 }
+
+/** 판 안 숫자 연구 (바리게이트 한도와 +5% 항목들) */
+export type StatResearch = 'barricades' | 'troopDamage' | 'troopRate' | 'towerDamage' | 'towerRate' | 'income' | 'regen' | 'barricadeHp'
+export const STAT_RESEARCH: StatResearch[] = ['barricades', 'troopDamage', 'troopRate', 'towerDamage', 'towerRate', 'income', 'regen', 'barricadeHp']
+/** 게임 밖 연구소 항목 */
+export type LabItem = 'income' | 'barricadeHp' | 'startMoney' | 'freeTroops' | 'speed' | 'capture' | 'repair'
+export const LAB_ITEMS: LabItem[] = ['income', 'barricadeHp', 'startMoney', 'freeTroops', 'speed', 'capture', 'repair']
 
 export interface StoreState {
   /** 주인 (없으면 -1) */
@@ -79,6 +90,10 @@ export interface BarricadeState {
   maxHp: number
   /** 마지막으로 맞은 뒤 지난 시간 (초). 맞고 있으면 회복하지 않는다 */
   calm: number
+  /** 레벨 (1~5) */
+  level: number
+  /** 짓고 올리는 데 든 돈 (철거하면 75% 돌려받는다) */
+  spent: number
 }
 
 export interface MonsterState {
@@ -98,6 +113,8 @@ export interface TroopState {
   cooldown: number
   /** 모이는 곳: 병영 번호, 본진 무료 병력은 -1 - 가게 번호 */
   home: number
+  /** 뽑을 때의 티어 */
+  tier: number
 }
 
 /** 작업자가 고칠 것: 바리게이트 번호, 가게는 STORE_JOB + 번호, 일반 건물(타워·병영)은 BUILDING_JOB + 번호 */
@@ -149,7 +166,7 @@ export interface GameState {
   bosses: boolean
 }
 
-export type ResearchItem = 'barricades'
+export type ResearchItem = StatResearch | 'tier'
 
 export type Command =
   | { tick: number; player: number; kind: 'move'; x: number; y: number }
@@ -157,6 +174,7 @@ export type Command =
   | { tick: number; player: number; kind: 'capture'; store: number }
   | { tick: number; player: number; kind: 'barricade'; x1: number; y1: number; x2: number; y2: number }
   | { tick: number; player: number; kind: 'demolish'; barricade: number }
+  | { tick: number; player: number; kind: 'upgrade'; barricade: number }
   | { tick: number; player: number; kind: 'tower'; building: number }
   | { tick: number; player: number; kind: 'barracks'; building: number }
   | { tick: number; player: number; kind: 'troop'; building: number }
@@ -188,9 +206,26 @@ interface Cache {
   dirty: boolean
 }
 
-export function createGame(world: World, opts: { seed: number; mode?: Mode; players?: number; lastWave?: number; bosses?: boolean }): Game {
+export interface GameOptions {
+  seed: number
+  mode?: Mode
+  players?: number
+  lastWave?: number
+  bosses?: boolean
+  /** 게임 밖 연구소 단계 (모든 플레이어 같게) */
+  lab?: Partial<Record<LabItem, number>>
+}
+
+export function createGame(world: World, opts: GameOptions): Game {
   const n = opts.players ?? 1
   const start = startPoint(world)
+  const lab = {} as Record<LabItem, number>
+  for (const k of LAB_ITEMS) {
+    const v = opts.lab?.[k] ?? 0
+    lab[k] = Number.isInteger(v) ? Math.max(0, Math.min(SIM.lab.maxLevel, v)) : 0
+  }
+  const research = {} as Record<StatResearch, number>
+  for (const k of STAT_RESEARCH) research[k] = 0
   const state: GameState = {
     tick: 0,
     rng: opts.seed | 0,
@@ -207,14 +242,16 @@ export function createGame(world: World, opts: { seed: number; mode?: Mode; play
       x: start.x,
       y: start.y,
       hp: SIM.player.hp,
-      money: SIM.startMoney,
+      money: SIM.startMoney + lab.startMoney * SIM.lab.startMoney,
       alive: true,
       base: -1,
       goal: null,
       steer: null,
       capturing: -1,
       captureTime: 0,
-      research: { barricades: 0 },
+      research: { ...research },
+      tier: 1,
+      lab: { ...lab },
     })),
     stores: world.stores.map(() => ({ owner: -1, hp: 0, lost: -1 })),
     buildings: world.buildings.map(() => ({ kind: 0, owner: -1, hp: 0, cooldown: 0, queue: 0, produce: 0, rally: null })),
@@ -248,10 +285,67 @@ function startPoint(world: World): Point {
   return c >= 0 && world.nav.solid[cellOf(world.nav, x, y)] ? cellCenter(world.nav, c, { x: 0, y: 0 }) : { x, y }
 }
 
-/** 판 안 연구 비용 (단계마다 growth배, 정수) */
+/** 판 안 연구 비용 (단계마다 growth배, 정수). 티어는 level = 지금 티어 - 1, 더 못 올리면 Infinity */
 export function researchCost(item: ResearchItem, level: number): number {
+  if (item === 'tier') return SIM.tiers.costs[level] ?? Infinity
   const r = SIM.research[item]
   return Math.round(grow(r.cost, r.growth, level))
+}
+
+/** 지금 연구 단계 (티어는 지금 티어 - 1) */
+export function researchLevel(p: PlayerState, item: ResearchItem): number {
+  return item === 'tier' ? p.tier - 1 : p.research[item]
+}
+
+/** 숫자 연구 배율 (+5%씩) */
+export const researchMult = (p: PlayerState, item: StatResearch) => 1 + SIM.researchStep * p.research[item]
+/** 연구소 퍼센트 배율 (+3%씩) */
+export const labMult = (p: PlayerState, item: LabItem) => 1 + SIM.lab.percent * p.lab[item]
+/** 연구소 단계 가격 (더 못 올리면 Infinity) */
+export const labCost = (level: number) => SIM.lab.costs[level] ?? Infinity
+
+const tierPow = (base: number, tier: number) => grow(1, base, tier - 1)
+/** 티어에 따른 가격 (2티어 2배, 3티어 4배) */
+export const towerCost = (p: PlayerState) => Math.round(SIM.tower.cost * tierPow(SIM.tiers.price, p.tier))
+export const troopCost = (p: PlayerState) => Math.round(SIM.troop.cost * tierPow(SIM.tiers.price, p.tier))
+export const towerDamage = (p: PlayerState) => SIM.tower.damage * tierPow(SIM.tiers.power, p.tier) * researchMult(p, 'towerDamage')
+export const towerCooldown = (p: PlayerState) => SIM.tower.cooldown / researchMult(p, 'towerRate')
+export const troopDamage = (p: PlayerState, tier: number) => SIM.troop.damage * tierPow(SIM.tiers.power, tier) * researchMult(p, 'troopDamage')
+export const troopCooldown = (p: PlayerState) => SIM.troop.cooldown / researchMult(p, 'troopRate')
+export const troopMaxHp = (tier: number) => SIM.troop.hp * tierPow(SIM.tiers.power, tier)
+/** 가게 초당 인컴 (연구·연구소 포함) */
+export const storeIncome = (p: PlayerState, kind: StoreKind) => SIM.stores[kind].income * researchMult(p, 'income') * labMult(p, 'income')
+export const playerSpeed = (p: PlayerState) => SIM.player.speed * labMult(p, 'speed')
+export const captureSeconds = (p: PlayerState) => SIM.player.captureSeconds * (1 - SIM.lab.percent * p.lab.capture)
+export const repairRate = (p: PlayerState) => SIM.worker.repairPerSecond * labMult(p, 'repair')
+export const freeTroops = (p: PlayerState) => SIM.freeTroops + p.lab.freeTroops * SIM.lab.freeTroops
+/** 바리게이트 최대 체력 (레벨·연구·연구소) */
+export function barricadeMaxHp(p: PlayerState, level: number): number {
+  return SIM.barricade.hp * grow(1, SIM.barricade.levelHp, level - 1) * researchMult(p, 'barricadeHp') * labMult(p, 'barricadeHp')
+}
+/** 이 바리게이트를 다음 레벨로 올리는 값 (5레벨이면 Infinity) */
+export const upgradeCost = (level: number) => SIM.barricade.levelCosts[level - 1] ?? Infinity
+
+/** 보스 숫자: 10·20웨이브. 인피니티 모드는 30, 40…웨이브마다 파이널 보스가 웨이브만큼 강해져 다시 나온다 */
+export function bossStats(wave: number): { hp: number; damage: number; cooldown: number; range: number; speed: number } | null {
+  const b = SIM.bosses[wave]
+  if (b) return b
+  if (wave > 20 && wave % 10 === 0) {
+    const f = SIM.bosses[20]
+    return { ...f, hp: Math.round(grow(f.hp, SIM.monster.hpGrowth, wave - 20)) }
+  }
+  return null
+}
+
+/** 바리게이트 최대 체력을 다시 맞춘다 (연구로 오르면 늘어난 만큼 체력도 더한다) */
+function rescaleBarricades(state: GameState, player: number) {
+  const p = state.players[player]
+  for (const b of state.barricades) {
+    if (!b.alive || b.owner !== player) continue
+    const max = barricadeMaxHp(p, b.level)
+    b.hp += max - b.maxHp
+    b.maxHp = max
+  }
 }
 
 /** 지금 세워 둘 수 있는 바리게이트 수 */
@@ -318,7 +412,8 @@ export function applyCommand(game: Game, cmd: Command): boolean {
       if (!inMap(world, cmd.x1, cmd.y1) || !inMap(world, cmd.x2, cmd.y2)) return false
       if (p.money < SIM.barricade.cost || barricadesUp(state, cmd.player) >= barricadeLimit(p)) return false
       p.money -= SIM.barricade.cost
-      state.barricades.push({ owner: cmd.player, alive: true, x1: cmd.x1, y1: cmd.y1, x2: cmd.x2, y2: cmd.y2, hp: SIM.barricade.hp, maxHp: SIM.barricade.hp, calm: 0 })
+      const hp = barricadeMaxHp(p, 1)
+      state.barricades.push({ owner: cmd.player, alive: true, x1: cmd.x1, y1: cmd.y1, x2: cmd.x2, y2: cmd.y2, hp, maxHp: hp, calm: 0, level: 1, spent: SIM.barricade.cost })
       game.cache.dirty = true
       return true
     }
@@ -326,14 +421,27 @@ export function applyCommand(game: Game, cmd: Command): boolean {
       const b = state.barricades[cmd.barricade]
       if (!b || !b.alive || b.owner !== cmd.player) return false
       b.alive = false
-      p.money += Math.floor(SIM.barricade.cost * SIM.barricade.refund)
+      p.money += Math.floor(b.spent * SIM.barricade.refund)
       game.cache.dirty = true
+      return true
+    }
+    case 'upgrade': {
+      const b = state.barricades[cmd.barricade]
+      if (!b || !b.alive || b.owner !== cmd.player) return false
+      const cost = upgradeCost(b.level)
+      if (p.money < cost) return false
+      p.money -= cost
+      b.spent += cost
+      b.level++
+      const max = barricadeMaxHp(p, b.level)
+      b.hp += max - b.maxHp
+      b.maxHp = max
       return true
     }
     case 'tower':
     case 'barracks': {
       const b = state.buildings[cmd.building]
-      const cost = cmd.kind === 'tower' ? SIM.tower.cost : SIM.barracks.cost
+      const cost = cmd.kind === 'tower' ? towerCost(p) : SIM.barracks.cost
       if (!b || b.kind !== 0 || p.money < cost || !inBuildRange(world, p, cmd.building)) return false
       p.money -= cost
       b.kind = cmd.kind === 'tower' ? 1 : 2
@@ -348,8 +456,8 @@ export function applyCommand(game: Game, cmd: Command): boolean {
     }
     case 'troop': {
       const b = state.buildings[cmd.building]
-      if (!b || b.kind !== 2 || b.owner !== cmd.player || p.money < SIM.troop.cost) return false
-      p.money -= SIM.troop.cost
+      if (!b || b.kind !== 2 || b.owner !== cmd.player || p.money < troopCost(p)) return false
+      p.money -= troopCost(p)
       if (b.queue === 0) b.produce = SIM.troop.buildSeconds
       b.queue++
       return true
@@ -362,11 +470,13 @@ export function applyCommand(game: Game, cmd: Command): boolean {
       return true
     }
     case 'research': {
-      if (cmd.item !== 'barricades' || p.base < 0) return false
-      const cost = researchCost(cmd.item, p.research.barricades)
+      if (p.base < 0 || (cmd.item !== 'tier' && !STAT_RESEARCH.includes(cmd.item))) return false
+      const cost = researchCost(cmd.item, researchLevel(p, cmd.item))
       if (p.money < cost) return false
       p.money -= cost
-      p.research.barricades++
+      if (cmd.item === 'tier') p.tier++
+      else p.research[cmd.item]++
+      if (cmd.item === 'barricadeHp') rescaleBarricades(state, cmd.player)
       return true
     }
     case 'worker': {
@@ -646,7 +756,7 @@ function startWave(game: Game) {
   state.phase = 'wave'
   state.toSpawn = waveCount(state.wave, state.crowd)
   state.spawnAcc = 0
-  state.bossPending = state.bosses && SIM.bosses[state.wave] ? state.wave : 0
+  state.bossPending = state.bosses && bossStats(state.wave) ? state.wave : 0
   // 스폰 구역: 웨이브가 지날수록 늘어난다. 새 구역은 외곽 노드에서 난수로
   const want = Math.min(SIM.wave.zonesFirst + (state.wave - 1) * SIM.wave.zonesPerWave, world.entries.length)
   while (state.zones.length < want) {
@@ -678,7 +788,7 @@ function spawnMonster(game: Game, boss: number) {
   // 한 자리에 겹치지 않게 칸 안에서 조금씩 비킨다
   const jx = (randomInt(state, 101) - 50) / 100
   const jy = (randomInt(state, 101) - 50) / 100
-  const b = boss ? SIM.bosses[boss] : null
+  const b = boss ? bossStats(boss) : null
   state.monsters.push({ x: scratch.x + jx, y: scratch.y + jy, hp: b ? b.hp : monsterHp(state.wave), cooldown: 0, boss })
 }
 
@@ -686,7 +796,7 @@ function income(game: Game) {
   const { state, world } = game
   if (state.phase === 'prep' && state.players.every((p) => p.base < 0)) return
   state.stores.forEach((s, i) => {
-    if (s.owner >= 0) state.players[s.owner].money += SIM.stores[world.stores[i].kind].income * DT
+    if (s.owner >= 0) state.players[s.owner].money += storeIncome(state.players[s.owner], world.stores[i].kind) * DT
   })
 }
 
@@ -820,9 +930,9 @@ function movePlayers(game: Game) {
   const { state, world } = game
   state.players.forEach((p, i) => {
     if (!p.alive) return
-    if (p.steer) freeMove(game, p, SIM.player.speed * DT)
+    if (p.steer) freeMove(game, p, playerSpeed(p) * DT)
     else if (p.goal) {
-      const r = walkStep(game, p, p.goal, SIM.player.speed * DT)
+      const r = walkStep(game, p, p.goal, playerSpeed(p) * DT)
       if (r === 'arrived') p.goal = null
       else if (r === false) {
         // 바리게이트가 생겨 갈 수 없게 되면 그만 간다
@@ -840,7 +950,7 @@ function movePlayers(game: Game) {
     }
     p.goal = null
     p.captureTime += DT
-    if (p.captureTime + 1e-9 < SIM.player.captureSeconds) return
+    if (p.captureTime + 1e-9 < captureSeconds(p)) return
     const kind: StoreKind = world.stores[s].kind
     const cost = captureCost(world, state, i, s)
     if (p.money >= cost && state.stores[s].owner !== i) {
@@ -851,7 +961,7 @@ function movePlayers(game: Game) {
       if (p.base < 0 || state.stores[p.base].owner !== i) {
         p.base = s
         const door = storeDoor(world, s)
-        for (let k = 0; k < SIM.freeTroops; k++) state.troops.push(newTroop(i, door, -1 - s))
+        for (let k = 0; k < freeTroops(p); k++) state.troops.push(newTroop(i, door, -1 - s, 1))
       }
       game.cache.dirty = true
     }
@@ -860,8 +970,8 @@ function movePlayers(game: Game) {
   })
 }
 
-function newTroop(owner: number, at: Point, home: number): TroopState {
-  return { owner, x: at.x, y: at.y, hp: SIM.troop.hp, cooldown: 0, home }
+function newTroop(owner: number, at: Point, home: number, tier: number): TroopState {
+  return { owner, x: at.x, y: at.y, hp: troopMaxHp(tier), cooldown: 0, home, tier }
 }
 
 const scratch = { x: 0, y: 0 }
@@ -900,7 +1010,7 @@ function moveMonsters(game: Game) {
   for (const m of state.monsters) {
     if (m.hp <= 0) continue
     m.cooldown -= DT
-    const boss = m.boss ? SIM.bosses[m.boss] : null
+    const boss = m.boss ? bossStats(m.boss) : null
     const damage = boss ? boss.damage : SIM.monster.damage
     const cooldown = boss ? boss.cooldown : SIM.monster.cooldown
 
@@ -1085,7 +1195,7 @@ function bossShoot(game: Game, m: MonsterState, range: number, unitXY: number[],
   const r2 = range * range
   let best = r2
   let target: (() => void) | null = null
-  const boss = SIM.bosses[m.boss]
+  const boss = bossStats(m.boss)!
   for (let k = 0; k < unitRef.length; k++) {
     const d = dist2(m.x, m.y, unitXY[k * 2], unitXY[k * 2 + 1])
     if (d <= best) {
@@ -1207,14 +1317,15 @@ function structuresAct(game: Game) {
       if (b.cooldown > 0) return
       const t = nearestMonster(state, world.buildings[i].x, world.buildings[i].y, SIM.tower.range)
       if (t >= 0) {
-        hitMonster(game, t, SIM.tower.damage, b.owner)
-        b.cooldown = SIM.tower.cooldown
+        const p = state.players[b.owner]
+        hitMonster(game, t, towerDamage(p), b.owner)
+        b.cooldown = towerCooldown(p)
       }
     } else if (b.kind === 2 && b.queue > 0) {
       b.produce -= DT
       if (b.produce <= 0) {
         b.queue--
-        state.troops.push(newTroop(b.owner, buildingDoor(world, i), i))
+        state.troops.push(newTroop(b.owner, buildingDoor(world, i), i, state.players[b.owner].tier))
         b.produce = b.queue > 0 ? SIM.troop.buildSeconds : 0
       }
     }
@@ -1222,7 +1333,8 @@ function structuresAct(game: Game) {
   for (const b of state.barricades) {
     if (!b.alive) continue
     b.calm += DT
-    if (b.hp < b.maxHp && b.calm >= SIM.barricade.regenDelay) b.hp = Math.min(b.maxHp, b.hp + b.maxHp * SIM.barricade.regenPerSecond * DT)
+    if (b.hp < b.maxHp && b.calm >= SIM.barricade.regenDelay)
+      b.hp = Math.min(b.maxHp, b.hp + b.maxHp * SIM.barricade.regenPerSecond * researchMult(state.players[b.owner], 'regen') * DT)
   }
 }
 
@@ -1260,8 +1372,9 @@ function troopsAct(game: Game) {
     const k = nearestMonster(state, t.x, t.y, SIM.troop.range)
     if (k >= 0) {
       if (t.cooldown <= 0) {
-        hitMonster(game, k, SIM.troop.damage, t.owner)
-        t.cooldown = SIM.troop.cooldown
+        const p = state.players[t.owner]
+        hitMonster(game, k, troopDamage(p, t.tier), t.owner)
+        t.cooldown = troopCooldown(p)
       }
       continue
     }
@@ -1300,7 +1413,7 @@ function workersAct(game: Game) {
     const at = jobSpot(game, w, w.job)
     if (at.reached) {
       const r = repairHp(game, w.owner, w.job)!
-      const hp = Math.min(r.max, r.hp + SIM.worker.repairPerSecond * DT)
+      const hp = Math.min(r.max, r.hp + repairRate(state.players[w.owner]) * DT)
       setRepairHp(game, w.job, hp)
       continue
     }
