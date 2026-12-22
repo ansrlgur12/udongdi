@@ -23,6 +23,8 @@ import type { StoreKind, Vec2 } from '@udongdi/shared/types'
 import type { World } from '@udongdi/shared/sim'
 import { useGame } from '../store/game'
 import { placingEnds, prevXY, storeRing, usePlay, type MenuMark } from '../store/play'
+import { inBuildRange } from '@udongdi/shared/sim'
+import { buildingRing } from './buildingOutline'
 import { buildRibbon } from './RoadMesh'
 import { heightAt } from './terrain'
 import { followTarget, type CameraRig } from './cameraRig'
@@ -91,6 +93,7 @@ const MATS = {
   preview: overlay(PLAY_COLORS.preview),
   remove: overlay(PLAY_COLORS.remove),
   ghost: overlay(PLAY_COLORS.preview, 0.55),
+  hint: overlay('#22c55e', 0.9),
 }
 const ROOF_MATS: Record<StoreKind | 'mine' | 'lost', MeshBasicMaterial> = {
   small: overlay(STORE_PLAY_COLORS.small, 0.8),
@@ -405,6 +408,52 @@ const Preview = memo(function Preview({ world, width }: { world: World; width: n
   return <mesh geometry={shape.geometry} material={shape.remove ? MATS.remove : MATS.preview} renderOrder={15} frustumCulled={false} />
 })
 
+/** 건물 번호 → 윤곽 (지도 타일에서 찾은 것, 없으면 가운데 네모) */
+const ringCache = new WeakMap<World, Map<number, number[]>>()
+function ringOf(world: World, i: number): number[] {
+  let m = ringCache.get(world)
+  if (!m) ringCache.set(world, (m = new Map()))
+  let r = m.get(i)
+  if (!r) {
+    const b = world.buildings[i]
+    const found = b.ring ?? buildingRing(b.x, b.y)
+    r = found ?? [b.x - 6, b.y - 6, b.x + 6, b.y - 6, b.x + 6, b.y + 6, b.x - 6, b.y + 6]
+    // 타일을 아직 못 받아 네모로 그렸으면 다음에 다시 찾는다
+    if (found) m.set(i, r)
+  }
+  return r
+}
+
+/** 편집 모드에서 타워·병영 도구를 고르면: 캐릭터 20m 안이라 지금 지을 수 있는 빈 건물에 초록 테두리 */
+const BuildHints = memo(function BuildHints({ world, width }: { world: World; width: number }) {
+  const on = usePlay((s) => s.mode === 'edit' && s.tool !== null)
+  const [ids, setIds] = useState('')
+  const last = useRef(0)
+  useFrame(({ clock }) => {
+    if (!on || clock.elapsedTime - last.current < 0.3) return
+    last.current = clock.elapsedTime
+    const game = usePlay.getState().game
+    if (!game) return
+    const p = game.state.players[0]
+    const out: number[] = []
+    game.state.buildings.forEach((b, i) => {
+      if (b.kind === 0 && inBuildRange(world, p, i)) out.push(i)
+    })
+    const key = out.join(',')
+    if (key !== ids) setIds(key)
+  })
+  const geo = useMemo(() => {
+    if (!on || !ids) return null
+    // 땅 높이에 그린다 (건물마다 높이가 달라서. 위에 겹쳐 그려 건물에 가려지지 않는다)
+    const segs: Array<[Vec2, Vec2]> = []
+    for (const s of ids.split(',')) ringSegs(ringOf(world, Number(s)), segs)
+    return buildRibbon(segs, Math.max(2.5, width * 1.4), LIFT + 1)
+  }, [on, ids, world, width])
+  useEffect(() => () => geo?.dispose(), [geo])
+  if (!geo) return null
+  return <mesh geometry={geo} material={MATS.hint} renderOrder={14} frustumCulled={false} />
+})
+
 /** 몬스터·병력·캐릭터 (매 프레임) */
 const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig }) {
   const dpr = useThree((s) => s.gl.getPixelRatio())
@@ -614,6 +663,7 @@ export const PlayLayer = memo(function PlayLayer({ rig }: { rig: CameraRig }) {
       <Stores world={world} width={width} />
       <Structures world={world} width={width} />
       <Preview world={world} width={width} />
+      <BuildHints world={world} width={width} />
       <Units world={world} rig={rig} />
       <PlayEffects />
     </>

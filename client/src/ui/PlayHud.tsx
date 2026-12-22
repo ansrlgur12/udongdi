@@ -41,7 +41,7 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
   const closePlay = useGame((s) => s.closePlay)
   const center = useGame((s) => s.center)
   const { status, error, snap, speed, toast, menu, rallyFrom, placing, choose, closeMenu, cancelRally, nextSpeed, restart, retry, steer } = usePlay()
-  const { placeBegin, placeRotate, placeLength, placeConfirm, placeCancel } = usePlay()
+  const { placeBegin, placeRotate, placeLength, placeConfirm, placeCancel, mode, tool, setMode, setTool } = usePlay()
 
   // 알림은 잠깐 보이고 사라진다
   const [shownToast, setShownToast] = useState<string | null>(null)
@@ -212,9 +212,39 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
       )}
 
       {!over && <Joystick style={styles.stick} onChange={onStick} />}
+      {/* 편집 모드: 위쪽 띠 + 아래 도구 줄 (관전 모드에서는 빈 건물·땅을 탭해도 아무것도 안 뜬다) */}
+      {!over && mode === 'edit' && (
+        <View style={styles.editBand} pointerEvents="none">
+          <Text style={styles.editBandText}>편집 모드 · 시간은 계속 흘러요</Text>
+        </View>
+      )}
       <View style={styles.side}>
+        {!over && mode === 'edit' && !placing && (
+          <>
+            <GameButton label="바리게이트" sub={`${SIM.barricade.cost}`} color="yellow" size="sm" onPress={() => (playEffect('tap'), placeBegin())} />
+            <GameButton
+              label="타워"
+              sub={`${snap?.towerCost ?? ''}`}
+              color={tool === 'tower' ? 'green' : 'white'}
+              size="sm"
+              onPress={() => (playEffect('tap'), setTool(tool === 'tower' ? null : 'tower'))}
+            />
+            <GameButton
+              label="병영"
+              sub={`${SIM.barracks.cost}`}
+              color={tool === 'barracks' ? 'green' : 'white'}
+              size="sm"
+              onPress={() => (playEffect('tap'), setTool(tool === 'barracks' ? null : 'barracks'))}
+            />
+          </>
+        )}
         {!over && !placing && (
-          <GameButton label="바리게이트" color="yellow" size="sm" onPress={() => (playEffect('tap'), placeBegin())} />
+          <GameButton
+            label={mode === 'edit' ? '편집 끝' : '편집'}
+            color={mode === 'edit' ? 'purple' : 'yellow'}
+            size="sm"
+            onPress={() => (playEffect('tap'), setMode(mode === 'edit' ? 'watch' : 'edit'))}
+          />
         )}
         <GameButton label={`×${speed}`} color="blue" size="sm" onPress={nextSpeed} />
         <GameButton label="그만" color="navy" size="sm" onPress={() => (playEffect('tap'), over ? closePlay() : askQuit(closePlay))} />
@@ -284,6 +314,8 @@ const styles = StyleSheet.create({
   toast: { fontFamily: FONT.button, fontSize: 14, color: '#ffffff', backgroundColor: 'rgba(23,28,58,0.85)', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, overflow: 'hidden' },
   stick: { position: 'absolute', left: 16, bottom: 24 },
   side: { position: 'absolute', right: 12, bottom: 40, gap: 8, width: 104 },
+  editBand: { position: 'absolute', left: 0, right: 0, top: 118, alignItems: 'center' },
+  editBandText: { fontFamily: FONT.button, fontSize: 13, color: INK, backgroundColor: '#bbf7d0', borderWidth: BORDER, borderColor: INK, paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12, overflow: 'hidden' },
   overlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.35)' },
   resultTitle: { fontFamily: FONT.button, fontSize: 22, textAlign: 'center' },
 })

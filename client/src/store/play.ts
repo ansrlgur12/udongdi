@@ -119,6 +119,8 @@ export interface PlaySnapshot {
   /** 세운 바리게이트 / 한도 */
   barricades: number
   barricadeLimit: number
+  /** 지금 티어의 타워 값 */
+  towerCost: number
   workers: number
   mode: Mode
   /** 이번 웨이브에 보스가 있나 (나왔거나 나올 예정) */
@@ -198,6 +200,15 @@ interface PlayStore {
   rallyFrom: number | null
   /** 바리게이트를 놓는 중 (탭하면 자리를 옮긴다) */
   placing: Placing | null
+  /**
+   * 관전(기본): 지도를 마음대로 돌려 보고, 탭은 가게·내 타워·병영·바리게이트만 연다 (빈 건물·땅은 무시).
+   * 편집: 아래 도구(바리게이트·타워·병영)를 골라 짓는다. 시간은 그대로 흐른다
+   */
+  mode: PlayMode
+  /** 편집 모드에서 고른 도구 (타워·병영은 빈 건물을 탭하면 그것만 묻는다) */
+  tool: BuildTool | null
+  setMode: (mode: PlayMode) => void
+  setTool: (tool: BuildTool | null) => void
 
   /** 판이 끝났으면 결과 */
   result: PlayResult | null
@@ -227,6 +238,9 @@ interface PlayStore {
   /** 매 프레임: 시간만큼 틱을 돌린다. 틱 사이 보간 비율(0~1)을 돌려준다 */
   frame: (delta: number) => number
 }
+
+export type PlayMode = 'watch' | 'edit'
+export type BuildTool = 'tower' | 'barracks'
 
 /** 그리기용: 틱 직전 위치 (보간). 판 상태에 넣지 않는다 (해시가 바뀌면 안 되니까) */
 export const prevXY = new WeakMap<object, { x: number; y: number }>()
@@ -320,6 +334,7 @@ function snapshot(game: Game, barracks: number): PlaySnapshot {
     troops: state.troops.length,
     barricades: barricadesUp(state, 0),
     barricadeLimit: barricadeLimit(p),
+    towerCost: towerCost(p),
     workers: workerCount(state, 0),
     mode: state.mode,
     boss: state.bossPending > 0 || state.monsters.some((m) => m.boss > 0),
@@ -544,11 +559,22 @@ export const usePlay = create<PlayStore>((set, get) => {
     menu: null,
     rallyFrom: null,
     placing: null,
+    mode: 'watch',
+    tool: null,
     result: null,
+
+    setMode(mode) {
+      set({ mode, tool: null, menu: null, placing: mode === 'watch' ? null : get().placing })
+      if (mode === 'edit') say('편집 모드 · 도구를 고르고 지도를 탭하세요 (시간은 계속 흘러요)')
+    },
+    setTool(tool) {
+      set({ tool, menu: null, placing: null })
+      if (tool) say(`${tool === 'tower' ? '타워' : '병영'}로 바꿀 건물을 탭하세요 · 캐릭터 ${SIM.player.buildRange}m 안 건물은 초록 테두리`)
+    },
 
     async start(center, opts) {
       lastStart = { center, opts }
-      set({ status: 'loading', error: undefined, world: null, game: null, snap: null, speed: 1, toast: null, menu: null, rallyFrom: null, placing: null, result: null })
+      set({ status: 'loading', error: undefined, world: null, game: null, snap: null, speed: 1, toast: null, menu: null, rallyFrom: null, placing: null, mode: 'watch', tool: null, result: null })
       try {
         const map = await fetchDefenseMap(center, { kakao: false })
         // 3단계 전 서버는 건물 목록(buildings)을 보내지 않는다
@@ -579,7 +605,7 @@ export const usePlay = create<PlayStore>((set, get) => {
       lastStart = { center: lastStart.center, opts: { mode: lastStart.opts.mode, lab: lastStart.opts.lab } }
       void clearSave()
       const game = newGame(world, lastStart.opts)
-      set({ game, snap: snapshot(game, -1), version: get().version + 1, toast: null, menu: null, rallyFrom: null, placing: null, result: null })
+      set({ game, snap: snapshot(game, -1), version: get().version + 1, toast: null, menu: null, rallyFrom: null, placing: null, mode: 'watch', tool: null, result: null })
     },
 
     quit: () => set({ status: 'idle', world: null, game: null, snap: null, toast: null, menu: null, rallyFrom: null, placing: null, result: null }),
@@ -608,13 +634,22 @@ export const usePlay = create<PlayStore>((set, get) => {
       const inStore = world.stores.findIndex((s) => s.building && insideRing(s.building.ring, x, y))
       if (inStore >= 0) return set({ menu: storeMenu(game, inStore) })
       // 2. 일반 건물 안 (판의 건물 윤곽, 없으면 지도 타일의 윤곽)
+      // 관전 모드는 내가 지은 타워·병영·무너진 자리만 연다. 편집 모드는 고른 도구만 묻는다
+      const edit = get().mode === 'edit'
+      const tool = get().tool
+      const openBuilding = (b: number, ring: number[] | null) => {
+        if (!edit && state.buildings[b].kind === 0) return
+        const menu = buildingMenu(game, b, ring)
+        if (edit && tool && state.buildings[b].kind === 0) menu.options = menu.options.filter((o) => o.cmd.kind === tool)
+        set({ menu })
+      }
       const own = world.buildings.findIndex((b) => b.ring && insideRing(b.ring, x, y))
-      if (own >= 0) return set({ menu: buildingMenu(game, own, world.buildings[own].ring) })
+      if (own >= 0) return openBuilding(own, world.buildings[own].ring)
       const under = buildingUnder(x, y)
       if (under) {
         const b = nearestIndex(world.buildings, under.x, under.y, 1.5)
-        if (b < 0) return say('이 건물은 쓸 수 없어요 (길에서 너무 멀어요)')
-        return set({ menu: buildingMenu(game, b, under.ring) })
+        if (b < 0) return edit ? say('이 건물은 쓸 수 없어요 (길에서 너무 멀어요)') : undefined
+        return openBuilding(b, under.ring)
       }
       // 3. 내 바리게이트 (선 가까이)
       let bar = -1
@@ -648,7 +683,8 @@ export const usePlay = create<PlayStore>((set, get) => {
       // 4. 건물 윤곽이 없는 가게: 가게 점 근처
       const nearStore = nearestIndex(world.stores, x, y, STORE_TAP_M, (i) => !world.stores[i].building)
       if (nearStore >= 0) return set({ menu: storeMenu(game, nearStore) })
-      // 5. 땅: 바리게이트 놓기 (길이면 길을 가로지르게)
+      // 5. 땅: 바리게이트 놓기 (길이면 길을 가로지르게). 관전 모드와 타워·병영 도구일 때는 아무것도 안 한다
+      if (!edit || tool) return
       const p = state.players[0]
       const near = nearestPos(world, x, y, ROAD_TAP_M)
       let angle = 0
@@ -710,7 +746,7 @@ export const usePlay = create<PlayStore>((set, get) => {
       const up = barricadesUp(game.state, 0)
       const limit = barricadeLimit(p)
       if (up >= limit) return say(`바리게이트 한도 ${up}/${limit}개 · 본진을 탭해 연구하면 늘어요`)
-      set({ menu: null, rallyFrom: null, placing: { x: p.x, y: p.y, angle: 0, len: PLACE_LEN, start: null, ready: false } })
+      set({ menu: null, rallyFrom: null, mode: 'edit', tool: null, placing: { x: p.x, y: p.y, angle: 0, len: PLACE_LEN, start: null, ready: false } })
     },
     placeDraw(ax, ay, bx, by) {
       const pl = get().placing
