@@ -139,7 +139,7 @@ export interface GameState {
   phase: Phase
   /** 지금 웨이브 (준비 시간에는 0) */
   wave: number
-  /** 이번 단계(준비·정비)에 남은 시간 (초) */
+  /** 이번 단계에 남은 시간 (초). 준비·정비는 다음 웨이브까지, 웨이브 중에는 남은 몬스터가 있어도 다음 웨이브가 오기까지 */
   timer: number
   /** 이번 웨이브에서 아직 안 나온 몬스터 */
   toSpawn: number
@@ -716,6 +716,7 @@ function phaseTick(game: Game) {
     return
   }
   // 웨이브: 정한 시간에 걸쳐 몬스터를 내보낸다 (살아 있는 수 상한)
+  state.timer -= DT
   if (state.toSpawn > 0 || state.bossPending) {
     const total = waveCount(state.wave, state.crowd)
     state.spawnAcc += total / (SIM.wave.spawnSeconds * SIM.tickHz)
@@ -729,6 +730,9 @@ function phaseTick(game: Game) {
       state.bossPending = 0
     }
     if (state.spawnAcc > 1) state.spawnAcc = 1
+  } else if (state.timer <= 0 && state.monsters.length > 0 && (state.mode === 'infinity' || state.wave < state.lastWave) && !state.monsters.some((m) => m.boss > 0)) {
+    // 시간이 다 됐다: 남은 몬스터는 그대로 두고 다음 웨이브
+    startWave(game)
   } else if (state.monsters.length === 0) {
     // 웨이브를 다 막았다
     if (state.mode === 'wave' && state.wave >= state.lastWave) {
@@ -756,6 +760,7 @@ function startWave(game: Game) {
   state.phase = 'wave'
   state.toSpawn = waveCount(state.wave, state.crowd)
   state.spawnAcc = 0
+  state.timer = SIM.wave.maxSeconds
   state.bossPending = state.bosses && bossStats(state.wave) ? state.wave : 0
   // 스폰 구역: 웨이브가 지날수록 늘어난다. 새 구역은 외곽 노드에서 난수로
   const want = Math.min(SIM.wave.zonesFirst + (state.wave - 1) * SIM.wave.zonesPerWave, world.entries.length)
@@ -1014,7 +1019,8 @@ function moveMonsters(game: Game) {
     const damage = boss ? boss.damage : SIM.monster.damage
     const cooldown = boss ? boss.cooldown : SIM.monster.cooldown
 
-    if (boss && bossShoot(game, m, boss.range, unitXY, unitRef)) continue
+    // 보스는 사거리 안 가장 가까운 것을 쏘면서도 계속 다가온다 (멀리 서서 쏘기만 하면 병력이 닿지 않아 판이 끝나지 않는다)
+    if (boss) bossShoot(game, m, boss.range, unitXY, unitRef)
 
     // 근처 병력·캐릭터
     let hit = -1

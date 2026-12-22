@@ -97,7 +97,7 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
           </Text>
           <Text style={styles.wave}>
             {snap.mode === 'wave' ? `${snap.wave}/${PLAY_LAST_WAVE}` : `∞ ${snap.wave}`} · {PHASE_LABEL[snap.phase] ?? snap.phase}{' '}
-            {snap.phase === 'wave' ? `${snap.monsters}마리${snap.boss ? ' · 보스' : ''}` : `${snap.timer}초`}
+            {snap.phase === 'wave' ? `${snap.monsters}마리${snap.boss ? ' · 보스' : snap.timer > 0 ? ` · 다음 ${snap.timer}초` : ''}` : `${snap.timer}초`}
           </Text>
         </View>
         <View style={styles.statusRow}>

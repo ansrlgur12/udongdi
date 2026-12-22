@@ -1,6 +1,6 @@
 import type { StoreKind } from '../types'
 import { SIM } from './config'
-import { barricadeLimit, barricadesUp, createGame, inBuildRange, researchCost, step, storeDoor, workerCount, type Command, type Game, type Mode } from './engine'
+import { barricadeLimit, barricadesUp, createGame, inBuildRange, researchCost, step, storeDoor, towerCost, troopCost, upgradeCost, workerCount, type Command, type Game, type GameOptions, type Mode } from './engine'
 import { cellCenter, nearestOpen } from './nav'
 import { hashState } from './hash'
 import type { World } from './world'
@@ -77,9 +77,12 @@ export function makeStrategy(name: StrategyName, kind: StoreKind): Strategy {
       // 2) home 둘레 바리게이트 (부서졌으면 다시)
       if (!ring) {
         const r = (SIM.barricade.maxLength / (2 * Math.sin(Math.PI / RING_SIDES))) * 0.97
+        const bs = world.stores[p.base]
+        const cx = (at.x + bs.x) / 2
+        const cy = (at.y + bs.y) / 2
         const pts = Array.from({ length: RING_SIDES }, (_, i) => {
           const a = Math.PI / 4 + (i * 2 * Math.PI) / RING_SIDES
-          return [Math.round((at.x + Math.cos(a) * r) * 10) / 10, Math.round((at.y + Math.sin(a) * r) * 10) / 10]
+          return [Math.round((cx + Math.cos(a) * r) * 10) / 10, Math.round((cy + Math.sin(a) * r) * 10) / 10]
         })
         ring = pts.map((q, i) => [q[0], q[1], pts[(i + 1) % RING_SIDES][0], pts[(i + 1) % RING_SIDES][1]])
       }
@@ -91,11 +94,11 @@ export function makeStrategy(name: StrategyName, kind: StoreKind): Strategy {
       }
       // 3) 타워: home에서 지을 수 있는 빈 건물 (웨이브가 갈수록 더)
       const towers = state.buildings.filter((b) => b.kind === 1).length
-      if (towers < 2 + Math.floor(state.wave / 3) && money >= SIM.tower.cost) {
+      if (towers < 2 + Math.floor(state.wave / 3) && money >= towerCost(p)) {
         const b = nearestFree(game, at)
         if (b >= 0) {
           out.push({ tick, player: 0, kind: 'tower', building: b })
-          money -= SIM.tower.cost
+          money -= towerCost(p)
         }
       }
       // 4) 작업자 둘 (부서진 바리게이트를 알아서 고친다)
@@ -115,9 +118,31 @@ export function makeStrategy(name: StrategyName, kind: StoreKind): Strategy {
         }
       } else {
         const troops = state.troops.length + state.buildings[barracks].queue
-        if (troops < 6 + state.wave && money >= SIM.troop.cost) {
+        // 타워를 먼저 채운다 (지을 건물이 남아 있으면)
+        const towersShort = towers < 2 + Math.floor(state.wave / 3) && nearestFree(game, at) >= 0
+        if (!towersShort && troops < 6 + state.wave && money >= troopCost(p)) {
           out.push({ tick, player: 0, kind: 'troop', building: barracks })
-          money -= SIM.troop.cost
+          money -= troopCost(p)
+        }
+      }
+      // 6) 남는 돈: 티어 해금, 바리게이트 레벨업, 타워 공격력 연구
+      if (state.wave >= 4) {
+        const tier = researchCost('tier', p.tier - 1)
+        if (money >= tier + 100) {
+          out.push({ tick, player: 0, kind: 'research', item: 'tier' })
+          money -= tier
+        }
+        state.barricades.forEach((b, i) => {
+          const c = upgradeCost(b.level)
+          if (b.alive && b.owner === 0 && money >= c + 100) {
+            out.push({ tick, player: 0, kind: 'upgrade', barricade: i })
+            money -= c
+          }
+        })
+        const td = researchCost('towerDamage', p.research.towerDamage)
+        if (money >= td + 150) {
+          out.push({ tick, player: 0, kind: 'research', item: 'towerDamage' })
+          money -= td
         }
       }
       return out
@@ -125,8 +150,33 @@ export function makeStrategy(name: StrategyName, kind: StoreKind): Strategy {
   }
 }
 
-/** 본진 가게와 가게 앞 길 사이, 가게에서 12m쯤 나온 열린 자리 */
+/** 본진 가까이(20m 안) 열린 자리 중 타워·병영으로 쓸 건물이 가장 많이 닿는 곳. 없으면 가게 앞 12m. 바리게이트 네모는 이곳과 본진 가운데에 친다 */
 function homePoint(world: World, base: number): { x: number; y: number } {
+  const s = world.stores[base]
+  let best: { x: number; y: number } | null = null
+  let bestScore = 0
+  for (let dx = -20; dx <= 20; dx += 2)
+    for (let dy = -20; dy <= 20; dy += 2) {
+      if (dx * dx + dy * dy > 400) continue
+      const x = s.x + dx
+      const y = s.y + dy
+      const c = nearestOpen(world.nav, world.nav.monsterMask, null, x, y, 0)
+      if (c < 0) continue
+      let n = 0
+      world.buildings.forEach((_, i) => {
+        if (inBuildRange(world, { x, y }, i)) n++
+      })
+      const score = n * 1000 - (dx * dx + dy * dy)
+      if (n > 0 && score > bestScore) {
+        bestScore = score
+        best = { x, y }
+      }
+    }
+  if (best) return best
+  return doorPoint(world, base)
+}
+
+function doorPoint(world: World, base: number): { x: number; y: number } {
   const s = world.stores[base]
   const door = storeDoor(world, base)
   const dx = door.x - s.x
@@ -180,9 +230,9 @@ export interface SimResult {
 }
 
 /** 전략으로 판을 끝까지 돌린다 */
-export function simulate(world: World, strategy: Strategy, opts: { seed: number; mode?: Mode; maxSeconds?: number }): SimResult {
+export function simulate(world: World, strategy: Strategy, opts: { seed: number; mode?: Mode; maxSeconds?: number; lab?: GameOptions['lab'] }): SimResult {
   const t0 = Date.now()
-  const game = createGame(world, { seed: opts.seed, mode: opts.mode ?? 'wave' })
+  const game = createGame(world, { seed: opts.seed, mode: opts.mode ?? 'wave', lab: opts.lab })
   const commands: Command[] = []
   const maxTicks = (opts.maxSeconds ?? 3 * 60 * 60) * SIM.tickHz
   while (game.state.phase !== 'won' && game.state.phase !== 'lost' && game.state.tick < maxTicks) {
