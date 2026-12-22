@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber/native'
 import {
   BufferAttribute,
@@ -10,6 +10,7 @@ import {
   DynamicDrawUsage,
   InstancedMesh,
   Matrix4,
+  type Mesh,
   MeshBasicMaterial,
   MeshLambertMaterial,
   OctahedronGeometry,
@@ -119,6 +120,26 @@ const RUIN_GEO = (() => {
   return g
 })()
 const RUIN_MAT = new MeshLambertMaterial({ color: '#44403c' })
+/** 무너진 자리에서 타오르는 불 (기획서: 곳곳에 불타는 오브젝트) */
+const FIRE_GEO = (() => {
+  const g = new ConeGeometry(3, 8, 7)
+  g.translate(0, 5, 0)
+  return g
+})()
+const FIRE_MAT = new MeshBasicMaterial({ color: '#f97316', transparent: true, opacity: 0.85 })
+
+/** 불: 흔들리며 타오른다 (같은 재질을 같이 쓰니 한 번만 흔든다) */
+function Fire({ x, y, h }: { x: number; y: number; h: number }) {
+  const ref = useRef<Mesh>(null)
+  const seed = useMemo(() => (x * 13.1 + y * 7.7) % 6.28, [x, y])
+  useFrame(({ clock }) => {
+    const m = ref.current
+    if (!m) return
+    const t = clock.elapsedTime * 9 + seed
+    m.scale.set(1 + Math.sin(t) * 0.08, 0.85 + Math.sin(t * 1.7) * 0.2 + Math.sin(t * 0.6) * 0.1, 1 + Math.cos(t) * 0.08)
+  })
+  return <mesh ref={ref} geometry={FIRE_GEO} material={FIRE_MAT} position={[x, h + 1.5, -y]} renderOrder={14} />
+}
 /** 병력이 모이는 곳 깃대 */
 const RALLY_GEO = (() => {
   const pole = new CylinderGeometry(0.5, 0.5, 9, 6)
@@ -274,6 +295,7 @@ const Structures = memo(function Structures({ world, width }: { world: World; wi
           position={[t.x, t.h, -t.y]}
         />
       ))}
+      {built.map((t) => t.kind === 3 && <Fire key={`f${t.i}`} x={t.x} y={t.y} h={t.h} />)}
       {built.map((t) => t.rally && <mesh key={`r${t.i}`} geometry={RALLY_GEO} material={BARRACKS_MAT} position={[t.rally.x, t.rally.h, -t.rally.y]} />)}
     </>
   )

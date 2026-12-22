@@ -6,10 +6,12 @@ import { GAME_START_HOUR, kstHour, setNight, skyAt } from './daylight'
 
 /** 목표 하늘로 따라가는 빠르기 (화면이 바뀔 때 휙 바뀌지 않게) */
 const EASE_PER_S = 1.5
+/** 판 중 시각 (너무 어두우면 길과 몬스터가 안 보여 해 진 직후로) */
+const PLAY_HOUR = 19.5
 
 /**
  * 하늘색·안개·빛·밤 불빛을 시각에 맞춘다.
- * 메뉴는 지금 한국 시각, 게임 화면은 아침. 우동디의 밤 분위기는 8단계에서 붙인다.
+ * 메뉴는 지금 한국 시각, 지도 고르기는 아침, 판 중에는 저녁(밤 분위기).
  */
 export function DayNight() {
   const scene = useThree((s) => s.scene)
@@ -27,7 +29,9 @@ export function DayNight() {
   }, [scene])
 
   useFrame((_, delta) => {
-    const hour = useGame.getState().screen !== 'game' ? kstHour() : GAME_START_HOUR
+    const g = useGame.getState()
+    // 게임 중(판)은 저녁: 가로등과 창문 불이 켜지는 어두운 분위기 (기획서: 밤 배경). 지도 고르기는 아침
+    const hour = g.screen !== 'game' ? kstHour() : g.status === 'play' ? PLAY_HOUR : GAME_START_HOUR
     const target = skyAt(hour, sky.current)
     const k = first.current ? 1 : 1 - Math.exp(-delta * EASE_PER_S)
     first.current = false
