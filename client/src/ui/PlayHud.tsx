@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { SIM } from '@udongdi/shared/sim'
 import type { StoreKind } from '@udongdi/shared/types'
 import { useGame } from '../store/game'
@@ -8,6 +8,8 @@ import type { CameraRig } from '../map/cameraRig'
 import { STORE_PLAY_COLORS } from '../map/PlayLayer'
 import { playEffect } from '../lib/sound'
 import { GameButton } from './GameButton'
+import { ResultBox } from './ResultBox'
+import { useSave } from '../lib/saveGame'
 import { Joystick } from './Joystick'
 import { BORDER, FONT, INK, LIP } from './theme'
 
@@ -23,13 +25,22 @@ function Bar({ value, max, color }: { value: number; max: number; color: string 
   )
 }
 
+/** 판 중간에 그만할 때 확인 (자동 저장이 있으면 거기서 이어할 수 있다고 알린다) */
+function askQuit(then: () => void) {
+  const save = useSave.getState().meta
+  Alert.alert('그만할까요?', save ? `${save.wave}웨이브 자동 저장부터 메뉴의 "이어하기"로 다시 할 수 있어요` : '아직 자동 저장 전이라 이 판은 사라져요 (5웨이브마다 저장)', [
+    { text: '계속하기', style: 'cancel' },
+    { text: '그만하기', style: 'destructive', onPress: then },
+  ])
+}
+
 /**
  * 4단계 게임 화면 위에 얹는 것: 위쪽 상태(돈·웨이브·체력), 가운데 메뉴(탭한 곳에 할 일), 왼쪽 아래 조이스틱, 오른쪽 아래 속도·그만하기, 결과
  */
 export function PlayHud({ rig }: { rig: CameraRig }) {
   const closePlay = useGame((s) => s.closePlay)
   const center = useGame((s) => s.center)
-  const { status, error, snap, speed, toast, menu, rallyFrom, placing, choose, closeMenu, cancelRally, nextSpeed, restart, start, steer } = usePlay()
+  const { status, error, snap, speed, toast, menu, rallyFrom, placing, choose, closeMenu, cancelRally, nextSpeed, restart, retry, steer } = usePlay()
   const { placeBegin, placeRotate, placeLength, placeConfirm, placeCancel } = usePlay()
 
   // 알림은 잠깐 보이고 사라진다
@@ -59,7 +70,7 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
             <>
               <Text style={styles.error}>{error ?? '판을 만들지 못했어요'}</Text>
               <View style={styles.row}>
-                <GameButton style={styles.grow} label="다시 시도" color="yellow" size="sm" onPress={() => void start(center.latLng)} />
+                <GameButton style={styles.grow} label="다시 시도" color="yellow" size="sm" onPress={retry} />
                 <GameButton style={styles.grow} label="지도로" color="navy" size="sm" onPress={closePlay} />
               </View>
             </>
@@ -85,7 +96,8 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
             💰 {snap.money} <Text style={styles.income}>+{snap.income}/초</Text>
           </Text>
           <Text style={styles.wave}>
-            {snap.wave}/{PLAY_LAST_WAVE} · {PHASE_LABEL[snap.phase] ?? snap.phase} {snap.phase === 'wave' ? `${snap.monsters}마리` : `${snap.timer}초`}
+            {snap.mode === 'wave' ? `${snap.wave}/${PLAY_LAST_WAVE}` : `∞ ${snap.wave}`} · {PHASE_LABEL[snap.phase] ?? snap.phase}{' '}
+            {snap.phase === 'wave' ? `${snap.monsters}마리${snap.boss ? ' · 보스' : ''}` : `${snap.timer}초`}
           </Text>
         </View>
         <View style={styles.statusRow}>
@@ -108,6 +120,7 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
           </Text>
         ) : !snap.hasBase ? (
           <>
+            {snap.thin && <Text style={styles.warn}>이 동네는 가게·건물이 적어서 난이도가 어려울 수 있습니다</Text>}
             <Text style={styles.hint}>색칠된 가게 가까이 가서 탭하면 본진으로 점령해요 (첫 점령 무료)</Text>
             <View style={styles.legend}>
               {KINDS.map((k) => (
@@ -204,21 +217,12 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
           <GameButton label="바리게이트" color="yellow" size="sm" onPress={() => (playEffect('tap'), placeBegin())} />
         )}
         <GameButton label={`×${speed}`} color="blue" size="sm" onPress={nextSpeed} />
-        <GameButton label="그만" color="navy" size="sm" onPress={() => (playEffect('tap'), closePlay())} />
+        <GameButton label="그만" color="navy" size="sm" onPress={() => (playEffect('tap'), over ? closePlay() : askQuit(closePlay))} />
       </View>
 
       {over && (
         <View style={styles.overlay}>
-          <View style={styles.menu}>
-            <Text style={[styles.resultTitle, { color: snap.phase === 'won' ? '#16a34a' : '#dc2626' }]}>
-              {snap.phase === 'won' ? `${PLAY_LAST_WAVE}웨이브 방어 성공!` : snap.playerHp <= 0 ? '캐릭터가 쓰러졌어요' : '본진이 무너졌어요'}
-            </Text>
-            <Text style={styles.body}>
-              웨이브 {snap.wave} · 처치 {snap.kills}
-            </Text>
-            <GameButton label="다시 하기" color="yellow" size="md" onPress={() => (playEffect('tap'), restart())} />
-            <GameButton label="지도로" color="navy" size="sm" onPress={() => (playEffect('tap'), closePlay())} />
-          </View>
+          <ResultBox />
         </View>
       )}
     </View>
@@ -248,6 +252,7 @@ const styles = StyleSheet.create({
   small: { fontFamily: FONT.body, fontSize: 11, color: '#5b6593' },
   barTrack: { height: 9, borderRadius: 5, borderWidth: 2, borderColor: INK, backgroundColor: '#ffffff', overflow: 'hidden' },
   barFill: { height: '100%' },
+  warn: { fontFamily: FONT.button, fontSize: 12, color: '#b45309', textAlign: 'center' },
   hint: { fontFamily: FONT.body, fontSize: 12, color: '#374151', textAlign: 'center' },
   legend: { flexDirection: 'row', justifyContent: 'center', gap: 10 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },

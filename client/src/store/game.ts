@@ -6,6 +6,9 @@ import { currentLatLng } from '../lib/locate'
 import { useMapTiles } from './mapTiles'
 import { useDefense } from './defense'
 import { usePlay } from './play'
+import { useProfile } from './profile'
+import { readSave } from '../lib/saveGame'
+import type { LabItem, Mode } from '@udongdi/shared/sim'
 
 /**
  * 화면 상태. 우동디 0단계 뼈대: 메뉴 → 위치 고르기 → 고른 동네의 3D 지도.
@@ -69,12 +72,19 @@ interface GameState {
   openVerify: () => void
   closeVerify: () => void
   /** 4단계: 고른 동네에서 판을 시작한다 / 그만하고 지도로 */
-  openPlay: () => void
+  openPlay: (mode: Mode) => void
   closePlay: () => void
+  /** 메뉴의 "이어하기": 저장한 기지를 불러온다 */
+  resume: () => Promise<void>
 }
 
 /** 위치를 고르기 전 지도 기준점 (서울시청) */
 const DEFAULT_CENTER: Spot = { latLng: { lat: 37.5663, lng: 126.9779 }, name: '서울시청' }
+
+/** 연구소 단계 (서버 프로필에서) */
+function labLevels(): Partial<Record<LabItem, number>> {
+  return (useProfile.getState().profile?.lab ?? {}) as Partial<Record<LabItem, number>>
+}
 
 const sameLatLng = (a: LatLng, b: LatLng) => a.lat === b.lat && a.lng === b.lng
 
@@ -141,13 +151,22 @@ export const useGame = create<GameState>((set, get) => ({
 
   closeVerify: () => set({ status: 'map' }),
 
-  openPlay() {
+  openPlay(mode) {
     set({ status: 'play' })
-    void usePlay.getState().start(get().center.latLng)
+    void usePlay.getState().start(get().center.latLng, { mode, lab: labLevels() })
   },
 
   closePlay() {
     usePlay.getState().quit()
     set({ status: 'map' })
+  },
+
+  async resume() {
+    const save = await readSave()
+    if (!save) return
+    const spot: Spot = { latLng: save.latLng, name: '이어하는 기지' }
+    set({ screen: 'game', status: 'play', center: spot, placeSheet: false, error: undefined })
+    moveOrigin(save.latLng)
+    void usePlay.getState().start(save.latLng, { mode: save.mode, lab: save.lab, resume: save })
   },
 }))

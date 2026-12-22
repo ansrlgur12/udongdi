@@ -33,3 +33,6 @@ export const AD_REWARD = {
  * everyGames판마다 한 번, 앞 광고와 minIntervalMs 넘게 떨어져 있을 때만. 그 판에 보상형 광고를 봤으면 건너뛴다
  */
 export const GAME_END_INTERSTITIAL = { everyGames: 1, minIntervalMs: 60_000 }
+
+/** 판 보상 (연구소 돈): 막은 웨이브당 perWave, 웨이브 모드 20웨이브를 다 막으면 clearBonus 더 (기획서) */
+export const GAME_REWARD = { perWave: 10, clearBonus: 100 }

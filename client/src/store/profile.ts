@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { ProfileView } from '@udongdi/shared/types'
-import { attend, claimMission, fetchProfile } from '../api/profile'
+import { attend, buyLab, claimMission, fetchProfile } from '../api/profile'
 import { useGame } from './game'
 
 /** 연구소 돈(coins)·출석·미션. 서버가 계산하고 앱은 받은 그대로 보여 준다 */
@@ -13,6 +13,8 @@ interface ProfileState {
   refresh: () => Promise<void>
   attend: () => Promise<void>
   claim: (missionId: string) => Promise<void>
+  /** 연구소 한 단계 올리기 */
+  buyLab: (item: string) => Promise<void>
 }
 
 export const useProfile = create<ProfileState>((set, get) => {
@@ -52,6 +54,7 @@ export const useProfile = create<ProfileState>((set, get) => {
     },
     attend: () => run(attend).then(() => undefined),
     claim: (missionId) => run((id) => claimMission(id, missionId)).then(() => undefined),
+    buyLab: (item) => run((id) => buyLab(id, item)).then(() => undefined),
   }
 })
 

@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { AdRewardRequest, ClearReward, MissionStat, ProfileView, RewardResult } from '@udongdi/shared/types'
 import { AD_REWARD, ATTENDANCE_REWARDS, MISSIONS } from '@udongdi/shared/config'
+import { LAB_ITEMS, labCost, SIM, type LabItem } from '@udongdi/shared/sim'
 import { HttpError } from '../../common/http-error'
 import { dayBefore, dayOf, weekOf } from '../../common/kst'
 import { adWatchVerified } from './ad-verify'
@@ -55,6 +56,12 @@ export class ProfileStore {
         mission_id TEXT NOT NULL,
         PRIMARY KEY (player_id, period, mission_id)
       );
+      CREATE TABLE IF NOT EXISTS profile_lab (
+        player_id TEXT NOT NULL,
+        item TEXT NOT NULL,
+        level INTEGER NOT NULL,
+        PRIMARY KEY (player_id, item)
+      );
       CREATE TABLE IF NOT EXISTS profile_game_rewards (
         reward_id TEXT PRIMARY KEY,
         player_id TEXT NOT NULL,
@@ -100,6 +107,30 @@ export class ProfileStore {
     this.bump(playerId, `w:${weekOf(now)}`, stat, n)
   }
 
+  /** 게임 밖 연구소 단계 */
+  lab(playerId: string): Record<LabItem, number> {
+    const rows = this.db.prepare('SELECT item, level FROM profile_lab WHERE player_id = ?').all(playerId) as Array<{ item: string; level: number }>
+    const out = {} as Record<LabItem, number>
+    for (const k of LAB_ITEMS) out[k] = 0
+    for (const r of rows) if ((LAB_ITEMS as string[]).includes(r.item)) out[r.item as LabItem] = r.level
+    return out
+  }
+
+  /** 연구소 한 단계 올리기 (연구소 돈으로) */
+  buyLab(playerId: string, item: string, now = Date.now()): RewardResult {
+    if (!(LAB_ITEMS as string[]).includes(item)) throw new HttpError(404, '없는 연구예요')
+    const row = this.row(playerId)
+    const level = this.lab(playerId)[item as LabItem]
+    if (level >= SIM.lab.maxLevel) throw new HttpError(409, '이미 다 올렸어요')
+    const cost = labCost(level)
+    if (row.coins < cost) throw new HttpError(409, '연구소 돈이 모자라요')
+    this.addCoins(playerId, -cost)
+    this.db
+      .prepare('INSERT INTO profile_lab (player_id, item, level) VALUES (?, ?, 1) ON CONFLICT (player_id, item) DO UPDATE SET level = level + 1')
+      .run(playerId, item)
+    return { gained: 0, profile: this.view(playerId, now) }
+  }
+
   view(playerId: string, now = Date.now()): ProfileView {
     const row = this.row(playerId)
     const day = dayOf(now)
@@ -123,6 +154,7 @@ export class ProfileStore {
         const period = m.period === 'daily' ? `d:${day}` : `w:${week}`
         return { id: m.id, progress: Math.min(m.goal, this.stat(playerId, period, m.stat)), claimed: claimed.has(`${period}|${m.id}`) }
       }),
+      lab: this.lab(playerId),
       day,
       week,
     }
@@ -154,8 +186,9 @@ export class ProfileStore {
    * 한 판을 끝냈다: 미션(끝낸 판)을 세고 판 보상 coins를 준다. 광고로 2배를 받을 때 쓰는 id를 돌려준다.
    * 얼마를 줄지(버틴 웨이브에 따라)는 7단계에서 정한다
    */
-  finishGame(playerId: string, coins: number, now = Date.now()): ClearReward {
+  finishGame(playerId: string, coins: number, now = Date.now(), minutes = 0): ClearReward {
     this.addStat(playerId, 'games', 1, now)
+    if (minutes > 0) this.addStat(playerId, 'minutes', minutes, now)
     if (coins <= 0) return { coins: 0, rewardId: null }
     this.addCoins(playerId, coins)
     const rewardId = randomUUID()

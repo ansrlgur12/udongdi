@@ -17,7 +17,22 @@ import {
   inCaptureRange,
   nearestPos,
   researchCost,
+  researchLevel,
+  researchMult,
+  bossStats,
+  storeIncome,
+  towerCost,
+  towerDamage,
+  towerCooldown,
+  troopCost,
+  troopDamage,
+  upgradeCost,
+  captureSeconds,
+  loadGame,
   SIM,
+  type LabItem,
+  type Mode,
+  type ResearchItem,
   step,
   type Command,
   type Game,
@@ -25,6 +40,7 @@ import {
   type World,
 } from '@udongdi/shared/sim'
 import { fetchDefenseMap } from '../api/map'
+import { clearSave, writeSave, type SaveFile } from '../lib/saveGame'
 import { buildingRing, buildingUnder, insideRing } from '../map/buildingOutline'
 
 /**
@@ -36,8 +52,46 @@ import { buildingRing, buildingUnder, insideRing } from '../map/buildingOutline'
  * 범위: 본진 점령(첫 가게만), 인컴, 바리게이트 짓기·철거·한도 연구, 타워·병영, 병력, 10웨이브까지.
  */
 
-/** 4단계 첫 플레이판은 10웨이브까지, 보스 없이 */
-export const PLAY_LAST_WAVE = 10
+/** 웨이브 모드는 20웨이브까지 (10웨이브 중간 보스, 20웨이브 파이널 보스) */
+export const PLAY_LAST_WAVE = SIM.waveModeWaves
+/** 이 웨이브마다 자동 저장 */
+const SAVE_EVERY_WAVES = 5
+/** 이보다 적으면 "난이도가 어려울 수 있습니다" (기획서 위치 경고 기준) */
+const THIN_STORES = 3
+const THIN_BUILDINGS = 30
+
+/** 판을 어떻게 시작하나 */
+export interface StartOptions {
+  mode: Mode
+  /** 게임 밖 연구소 단계 */
+  lab?: Partial<Record<LabItem, number>>
+  /** 이어하기: 저장해 둔 판 */
+  resume?: SaveFile
+}
+
+/** 판이 끝났을 때 (결과 화면과 보상에 쓴다) */
+export interface PlayResult {
+  mode: Mode
+  won: boolean
+  /** 다 막은 웨이브 수 */
+  waves: number
+  kills: number
+  at: number
+}
+
+/** 판 안 연구 메뉴에 보일 이름과 설명 */
+const RESEARCH_INFO: Array<{ item: ResearchItem; label: string; detail: (p: GameState['players'][number]) => string }> = [
+  { item: 'tier', label: '티어 해금', detail: (p) => `병력·타워 공격력과 병력 체력 2배, 가격 2배 · 지금 ${p.tier}티어` },
+  { item: 'barricades', label: '바리게이트 한도 +1', detail: (p) => `지금 ${barricadeLimit(p)}개 → ${barricadeLimit(p) + 1}개` },
+  { item: 'barricadeHp', label: '바리게이트 체력 +5%', detail: (p) => `지금 +${pct(p, 'barricadeHp')}% (세운 것도 같이)` },
+  { item: 'regen', label: '바리게이트 자동 회복 +5%', detail: (p) => `지금 +${pct(p, 'regen')}%` },
+  { item: 'troopDamage', label: '병력 공격력 +5%', detail: (p) => `지금 +${pct(p, 'troopDamage')}%` },
+  { item: 'troopRate', label: '병력 공격 속도 +5%', detail: (p) => `지금 +${pct(p, 'troopRate')}%` },
+  { item: 'towerDamage', label: '타워 공격력 +5%', detail: (p) => `지금 +${pct(p, 'towerDamage')}%` },
+  { item: 'towerRate', label: '타워 공격 속도 +5%', detail: (p) => `지금 +${pct(p, 'towerRate')}%` },
+  { item: 'income', label: '인컴 +5%', detail: (p) => `지금 +${pct(p, 'income')}%` },
+]
+const pct = (p: GameState['players'][number], item: Exclude<ResearchItem, 'tier' | 'barricades'>) => Math.round((researchMult(p, item) - 1) * 100)
 
 export type Speed = 1 | 2 | 4
 
@@ -66,6 +120,11 @@ export interface PlaySnapshot {
   barricades: number
   barricadeLimit: number
   workers: number
+  mode: Mode
+  /** 이번 웨이브에 보스가 있나 (나왔거나 나올 예정) */
+  boss: boolean
+  /** 가게·건물이 적은 동네 */
+  thin: boolean
 }
 
 /** 놓으려는 바리게이트: 가운데, 방향(도, 동쪽 0에서 반시계), 길이 (m) */
@@ -101,6 +160,8 @@ export interface MenuOption {
   pickRally?: number
   /** 명령 대신 바리게이트 놓기를 시작한다 (이 자리·방향에서) */
   place?: Placing
+  /** 명령 대신 다른 메뉴를 연다 */
+  open?: 'research'
 }
 
 /** 지도에 미리 보여 줄 자리 */
@@ -117,6 +178,8 @@ export interface Menu {
   options: MenuOption[]
   /** 병영 메뉴면 그 건물 (대기 병력을 보여 준다) */
   barracks?: number
+  /** 연구 메뉴 (돈이 바뀌면 다시 만든다) */
+  research?: boolean
 }
 
 interface PlayStore {
@@ -136,8 +199,12 @@ interface PlayStore {
   /** 바리게이트를 놓는 중 (탭하면 자리를 옮긴다) */
   placing: Placing | null
 
-  start: (center: LatLng) => Promise<void>
+  /** 판이 끝났으면 결과 */
+  result: PlayResult | null
+  start: (center: LatLng, opts: StartOptions) => Promise<void>
   restart: () => void
+  /** 판을 못 만들었을 때 같은 방법으로 다시 */
+  retry: () => void
   quit: () => void
   /** 땅 위 (x, y) 탭: 그곳에 할 수 있는 일을 메뉴로 */
   tapGround: (x: number, y: number) => void
@@ -188,7 +255,13 @@ let toastId = 0
 /** 마지막으로 넣은 조이스틱 방향 (조금 바뀐 건 다시 넣지 않는다) */
 let lastSteer = { x: 0, y: 0 }
 
-function newGame(world: World): Game {
+/** 지금 판을 시작한 곳과 방법 (다시 하기·자동 저장에 쓴다) */
+let lastStart: { center: LatLng; opts: StartOptions } | null = null
+/** 마지막으로 자동 저장한 웨이브, 마지막으로 본 웨이브 (보스 알림) */
+let savedWave = 0
+let seenWave = 0
+
+function newGame(world: World, opts: StartOptions): Game {
   seed = (Date.now() % 2147483647) | 0
   acc = 0
   snapAcc = 0
@@ -197,7 +270,15 @@ function newGame(world: World): Game {
   lastSig = ''
   lostShown.clear()
   lastSteer = { x: 0, y: 0 }
-  return createGame(world, { seed, mode: 'wave', lastWave: PLAY_LAST_WAVE, bosses: false })
+  if (opts.resume) {
+    const state = opts.resume.state
+    savedWave = state.wave
+    seenWave = state.wave
+    return loadGame(world, state)
+  }
+  savedWave = 0
+  seenWave = 0
+  return createGame(world, { seed, mode: opts.mode, lastWave: PLAY_LAST_WAVE, bosses: true, lab: opts.lab })
 }
 
 /** 구조물이 바뀌었는지 볼 짧은 표시 */
@@ -218,12 +299,12 @@ function snapshot(game: Game, barracks: number): PlaySnapshot {
   const p = state.players[0]
   let income = 0
   state.stores.forEach((s, i) => {
-    if (s.owner === 0) income += SIM.stores[world.stores[i].kind].income
+    if (s.owner === 0) income += storeIncome(p, world.stores[i].kind)
   })
   const base = p.base >= 0 ? world.stores[p.base] : null
   return {
     money: Math.floor(p.money),
-    income,
+    income: Math.round(income * 10) / 10,
     wave: state.wave,
     phase: state.phase,
     timer: Math.max(0, Math.ceil(state.timer)),
@@ -240,6 +321,9 @@ function snapshot(game: Game, barracks: number): PlaySnapshot {
     barricades: barricadesUp(state, 0),
     barricadeLimit: barricadeLimit(p),
     workers: workerCount(state, 0),
+    mode: state.mode,
+    boss: state.bossPending > 0 || state.monsters.some((m) => m.boss > 0),
+    thin: world.stores.length < THIN_STORES || world.buildings.length < THIN_BUILDINGS,
   }
 }
 
@@ -278,19 +362,17 @@ function storeMenu(game: Game, s: number): Menu {
     const fix = repairOption(game, STORE_JOB + s, state.stores[s].hp, info.hp)
     if (p.base !== s) return { title, sub: `내 가게 · 인컴 +${info.income}/초 · 체력 ${Math.ceil(state.stores[s].hp)}/${info.hp}`, mark, options: fix }
     const workers = workerCount(state, 0)
-    // 본진: 판 안 연구
-    const lv = p.research.barricades
+    // 본진: 판 안 연구, 작업자
     return {
       title,
       sub: `내 본진 · 인컴 +${info.income}/초 · 체력 ${Math.ceil(state.stores[s].hp)}/${info.hp}`,
       mark,
       options: [
         {
-          label: `바리게이트 한도 +1`,
-          cost: researchCost('barricades', lv),
-          detail: `지금 ${barricadeLimit(p)}개 → ${barricadeLimit(p) + 1}개`,
+          label: '연구',
+          detail: `티어 해금(지금 ${p.tier}티어), 바리게이트 한도·체력, 병력·타워 강화, 인컴`,
           cmd: { kind: 'research', item: 'barricades' },
-          keepOpen: true,
+          open: 'research',
         },
         {
           label: '작업자 뽑기',
@@ -321,11 +403,35 @@ function storeMenu(game: Game, s: number): Menu {
       {
         label: p.base < 0 ? '본진으로 점령 (무료)' : lost ? '되찾기 (무료)' : '점령',
         cost: cost > 0 ? cost : undefined,
-        detail: disabled ?? `${SIM.player.captureSeconds}초 동안 가게 가까이 있으면 내 것`,
+        detail: disabled ?? `${Math.round(captureSeconds(p) * 10) / 10}초 동안 가게 가까이 있으면 내 것`,
         cmd: { kind: 'capture', store: s },
         disabled,
       },
     ],
+  }
+}
+
+/** 본진 연구 메뉴 */
+function researchMenu(game: Game): Menu {
+  const { state } = game
+  const p = state.players[0]
+  return {
+    title: '연구',
+    sub: '판 안 연구는 상한이 없어요. 올릴 때마다 값이 올라요',
+    mark: { type: 'store', store: p.base },
+    research: true,
+    options: RESEARCH_INFO.map(({ item, label, detail }) => {
+      const cost = researchCost(item, researchLevel(p, item))
+      const maxed = !Number.isFinite(cost)
+      return {
+        label: item === 'tier' && !maxed ? `${p.tier + 1}티어 해금` : label,
+        cost: maxed ? undefined : cost,
+        detail: detail(p),
+        cmd: { kind: 'research', item },
+        disabled: maxed ? '가장 높은 티어예요' : undefined,
+        keepOpen: true,
+      }
+    }),
   }
 }
 
@@ -352,9 +458,9 @@ function barracksMenu(game: Game, b: number, hp: number, mark: MenuMark): Menu {
     barracks: b,
     options: [
       {
-        label: '병력 뽑기',
-        cost: SIM.troop.cost,
-        detail: `${SIM.troop.buildSeconds}초마다 1명 · 사거리 ${SIM.troop.range}m`,
+        label: `병력 뽑기 · ${game.state.players[0].tier}티어`,
+        cost: troopCost(game.state.players[0]),
+        detail: `${SIM.troop.buildSeconds}초마다 1명 · 사거리 ${SIM.troop.range}m · 공격력 ${Math.round(troopDamage(game.state.players[0], game.state.players[0].tier))}`,
         cmd: { kind: 'troop', building: b },
         keepOpen: true,
       },
@@ -375,8 +481,14 @@ function buildingMenu(game: Game, b: number, ring: number[] | null): Menu {
   const w = world.buildings[b]
   const st = state.buildings[b]
   const mark: MenuMark = { type: 'building', building: b, ring: ring ?? buildingRing(w.x, w.y) }
+  const p = state.players[0]
   if (st.kind === 1)
-    return { title: '타워', sub: `체력 ${Math.ceil(st.hp)}/${SIM.tower.hp} · 사거리 ${SIM.tower.range}m`, mark, options: repairOption(game, BUILDING_JOB + b, st.hp, SIM.tower.hp) }
+    return {
+      title: `타워 · ${p.tier}티어`,
+      sub: `체력 ${Math.ceil(st.hp)}/${SIM.tower.hp} · 사거리 ${SIM.tower.range}m · 공격력 ${Math.round(towerDamage(p))}`,
+      mark,
+      options: repairOption(game, BUILDING_JOB + b, st.hp, SIM.tower.hp),
+    }
   if (st.kind === 3) return { title: '무너진 건물', sub: '타워·병영이 부서진 자리라 다시 지을 수 없어요', mark, options: [] }
   if (st.kind === 2) return barracksMenu(game, b, st.hp, mark)
   // 건물 가까이 가야 지을 수 있다
@@ -386,8 +498,14 @@ function buildingMenu(game: Game, b: number, ring: number[] | null): Menu {
     sub: far ? '가까이 가면 타워나 병영으로 바꿀 수 있어요' : '타워나 병영으로 바꿀 수 있어요',
     mark,
     options: [
-      { label: '타워', cost: SIM.tower.cost, detail: far ?? `사거리 ${SIM.tower.range}m · ${SIM.tower.cooldown}초마다 ${SIM.tower.damage}`, cmd: { kind: 'tower', building: b }, disabled: far },
-      { label: '병영', cost: SIM.barracks.cost, detail: far ?? `병력(${SIM.troop.cost})을 뽑아요`, cmd: { kind: 'barracks', building: b }, disabled: far },
+      {
+        label: '타워',
+        cost: towerCost(p),
+        detail: far ?? `사거리 ${SIM.tower.range}m · ${Math.round(towerCooldown(p) * 100) / 100}초마다 ${Math.round(towerDamage(p))}`,
+        cmd: { kind: 'tower', building: b },
+        disabled: far,
+      },
+      { label: '병영', cost: SIM.barracks.cost, detail: far ?? `병력(${troopCost(p)})을 뽑아요`, cmd: { kind: 'barracks', building: b }, disabled: far },
     ],
   }
 }
@@ -426,30 +544,45 @@ export const usePlay = create<PlayStore>((set, get) => {
     menu: null,
     rallyFrom: null,
     placing: null,
+    result: null,
 
-    async start(center) {
-      set({ status: 'loading', error: undefined, world: null, game: null, snap: null, speed: 1, toast: null, menu: null, rallyFrom: null, placing: null })
+    async start(center, opts) {
+      lastStart = { center, opts }
+      set({ status: 'loading', error: undefined, world: null, game: null, snap: null, speed: 1, toast: null, menu: null, rallyFrom: null, placing: null, result: null })
       try {
         const map = await fetchDefenseMap(center, { kakao: false })
         // 3단계 전 서버는 건물 목록(buildings)을 보내지 않는다
         if (!Array.isArray(map.buildings)) throw new Error('서버가 예전 버전이에요. 서버를 업데이트해 주세요 (git pull, pm2 restart udongdi)')
         const world = buildWorld(map)
         if (world.stores.length === 0) throw new Error('이 동네에는 점령할 편의점·마트가 없어요. 다른 곳을 골라 주세요')
-        const game = newGame(world)
+        const r = opts.resume
+        if (r && (r.stores !== world.stores.length || r.buildings !== world.buildings.length || r.state.stores.length !== world.stores.length))
+          throw new Error('그사이 동네 지도가 바뀌어서 이어할 수 없어요. 새로 시작해 주세요')
+        // 새로 시작하면 지난 기지는 버린다 (기지 초기화)
+        if (!r) await clearSave()
+        const game = newGame(world, opts)
         set({ status: 'ready', world, game, snap: snapshot(game, -1), version: get().version + 1 })
+        if (r) say(`${r.wave}웨이브까지 막은 기지를 이어해요`)
       } catch (err) {
         set({ status: 'error', error: (err as Error).message })
       }
     },
 
-    restart() {
-      const world = get().world
-      if (!world) return
-      const game = newGame(world)
-      set({ game, snap: snapshot(game, -1), version: get().version + 1, toast: null, menu: null, rallyFrom: null, placing: null })
+    retry() {
+      if (lastStart) void get().start(lastStart.center, lastStart.opts)
     },
 
-    quit: () => set({ status: 'idle', world: null, game: null, snap: null, toast: null, menu: null, rallyFrom: null, placing: null }),
+    restart() {
+      const world = get().world
+      if (!world || !lastStart) return
+      // 다시 하기는 같은 동네 새 판 (이어하기였어도 1웨이브부터)
+      lastStart = { center: lastStart.center, opts: { mode: lastStart.opts.mode, lab: lastStart.opts.lab } }
+      void clearSave()
+      const game = newGame(world, lastStart.opts)
+      set({ game, snap: snapshot(game, -1), version: get().version + 1, toast: null, menu: null, rallyFrom: null, placing: null, result: null })
+    },
+
+    quit: () => set({ status: 'idle', world: null, game: null, snap: null, toast: null, menu: null, rallyFrom: null, placing: null, result: null }),
 
     tapGround(x, y) {
       const game = get().game
@@ -496,14 +629,18 @@ export const usePlay = create<PlayStore>((set, get) => {
       })
       if (bar >= 0) {
         const b = state.barricades[bar]
+        const up = upgradeCost(b.level)
         return set({
           menu: {
-            title: '바리게이트',
-            sub: `체력 ${Math.ceil(b.hp)}/${b.maxHp}`,
+            title: `바리게이트 · ${b.level}레벨`,
+            sub: `체력 ${Math.ceil(b.hp)}/${Math.round(b.maxHp)}`,
             mark: { type: 'barricade', ends: [b.x1, b.y1, b.x2, b.y2], remove: true },
             options: [
+              Number.isFinite(up)
+                ? { label: `레벨업 → ${b.level + 1}레벨`, cost: up, detail: `최대 체력 ${SIM.barricade.levelHp}배`, cmd: { kind: 'upgrade', barricade: bar } }
+                : { label: '최고 레벨', detail: '5레벨이 끝이에요', cmd: { kind: 'upgrade', barricade: bar }, disabled: '5레벨이 끝이에요' },
               ...repairOption(game, bar, b.hp, b.maxHp),
-              { label: '철거', detail: `${Math.floor(SIM.barricade.cost * SIM.barricade.refund)} 돌려받아요`, cmd: { kind: 'demolish', barricade: bar }, danger: true },
+              { label: '철거', detail: `${Math.floor(b.spent * SIM.barricade.refund)} 돌려받아요 (들인 돈의 75%)`, cmd: { kind: 'demolish', barricade: bar }, danger: true },
             ],
           },
         })
@@ -545,10 +682,13 @@ export const usePlay = create<PlayStore>((set, get) => {
         set({ menu: null, placing: option.place })
         return
       }
+      if (option.open === 'research') return set({ menu: researchMenu(game) })
       const short = option.cost !== undefined && game.state.players[0].money < option.cost
       if (!queue(option.cmd, short ? `돈이 모자라요 (${option.label} ${option.cost})` : '지금은 할 수 없어요')) return
       const cmd = option.cmd
-      if (cmd.kind === 'demolish') say(`바리게이트 철거 (${Math.floor(SIM.barricade.cost * SIM.barricade.refund)} 돌려받음)`)
+      if (cmd.kind === 'demolish') say('바리게이트를 철거했어요')
+      else if (cmd.kind === 'upgrade') say('바리게이트 레벨업!')
+      else if (cmd.kind === 'research') say('연구 완료')
       else if (cmd.kind === 'repair') say('작업자가 고치러 가요')
       else if (cmd.kind === 'capture') say(`점령 시작: ${SIM.player.captureSeconds}초 동안 가게 가까이 있어요`)
       if (cmd.kind === 'barracks') {
@@ -648,6 +788,34 @@ export const usePlay = create<PlayStore>((set, get) => {
           steps++
         }
         if (steps === MAX_STEPS_PER_FRAME) acc = 0
+        // 새 웨이브: 보스면 알린다
+        if (state.wave !== seenWave) {
+          seenWave = state.wave
+          if (state.bosses && bossStats(state.wave)) say(state.wave === PLAY_LAST_WAVE ? '파이널 보스가 와요!' : `${state.wave}웨이브 보스가 와요!`)
+        }
+        // 5웨이브마다 막고 나면 자동 저장
+        if (state.phase === 'rest' && state.wave % SAVE_EVERY_WAVES === 0 && state.wave !== savedWave && lastStart) {
+          savedWave = state.wave
+          const save: SaveFile = {
+            v: 1,
+            latLng: lastStart.center,
+            mode: state.mode,
+            lab: lastStart.opts.lab ?? {},
+            savedAt: Date.now(),
+            wave: state.wave,
+            stores: world.stores.length,
+            buildings: world.buildings.length,
+            state: JSON.parse(JSON.stringify(state)) as GameState,
+          }
+          void writeSave(save)
+          say(`${state.wave}웨이브까지 막았어요 · 자동 저장`)
+        }
+        // 판이 끝났다
+        if ((state.phase === 'won' || state.phase === 'lost') && !get().result) {
+          const won = state.phase === 'won'
+          void clearSave()
+          set({ result: { mode: state.mode, won, waves: won ? state.wave : Math.max(0, state.wave - 1), kills: state.kills, at: Date.now() } })
+        }
         const sig = structureSig(state)
         if (sig !== lastSig) {
           lastSig = sig
@@ -668,8 +836,9 @@ export const usePlay = create<PlayStore>((set, get) => {
         // 열린 가게 메뉴는 캐릭터가 움직이면 점령 가능 여부가 바뀌니 다시 만든다
         // 빈 건물 메뉴도 캐릭터가 다가가면 지을 수 있게 바뀐다
         const mk = menu?.mark
-        const next =
-          mk?.type === 'store'
+        const next = menu?.research
+          ? researchMenu(game)
+          : mk?.type === 'store'
             ? storeMenu(game, mk.store)
             : mk?.type === 'building' && game.state.buildings[mk.building].kind === 0
               ? buildingMenu(game, mk.building, mk.ring)

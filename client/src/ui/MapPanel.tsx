@@ -1,11 +1,14 @@
+import { useEffect, useState } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useGame } from '../store/game'
+import { useSave } from '../lib/saveGame'
 import { playEffect } from '../lib/sound'
 import { GameButton } from './GameButton'
 import { Icon } from './Icon'
 import { PIN_COLOR } from './CenterPin'
 import { BORDER, FONT, INK, LIP } from './theme'
+import { SIM } from '@udongdi/shared/sim'
 
 const RADIUS = 26
 
@@ -17,6 +20,12 @@ export function MapPanel() {
   const insets = useSafeAreaInsets()
   const center = useGame((s) => s.center)
   const { backToPick, setScreen, openVerify, openPlay } = useGame()
+  const save = useSave((s) => s.meta)
+  // 시작을 누르면 모드를 고른다 (저장한 기지가 있으면 버린다고 알린다)
+  const [choosing, setChoosing] = useState(false)
+  useEffect(() => {
+    void useSave.getState().refresh()
+  }, [])
 
   return (
     <View style={[styles.panel, { marginBottom: -insets.bottom, paddingBottom: 12 + insets.bottom }]}>
@@ -34,9 +43,24 @@ export function MapPanel() {
           ) : null}
         </View>
       </View>
-      <GameButton label="이 동네에서 게임 시작" color="yellow" size="md" onPress={() => (playEffect('tap'), openPlay())} />
-      {/* 1단계 지도 검증 (개발용). 출시 전에 뺀다 */}
-      <GameButton label="길 막기 검증 (개발용)" color="purple" size="sm" onPress={() => (playEffect('tap'), openVerify())} />
+      {choosing ? (
+        <>
+          {save && (
+            <Text style={styles.warn}>
+              저장한 기지({save.mode === 'wave' ? '웨이브' : '인피니티'} {save.wave}웨이브)를 버리고 이 동네에서 1웨이브부터 시작해요 (기지 초기화)
+            </Text>
+          )}
+          <GameButton label="웨이브 모드" sub={`${SIM.waveModeWaves}웨이브를 다 막으면 승리 · 10·20웨이브 보스`} color="yellow" size="md" onPress={() => (playEffect('tap'), setChoosing(false), openPlay('wave'))} />
+          <GameButton label="인피니티 모드" sub="무너질 때까지 끝없이 · 몇 웨이브 버텼는지가 기록" color="purple" size="md" onPress={() => (playEffect('tap'), setChoosing(false), openPlay('infinity'))} />
+          <GameButton label="취소" color="white" size="sm" onPress={() => setChoosing(false)} />
+        </>
+      ) : (
+        <>
+          <GameButton label="이 동네에서 게임 시작" color="yellow" size="md" onPress={() => (playEffect('tap'), setChoosing(true))} />
+          {/* 1단계 지도 검증 (개발용). 개발 빌드에서만 */}
+          {__DEV__ && <GameButton label="길 막기 검증 (개발용)" color="purple" size="sm" onPress={() => (playEffect('tap'), openVerify())} />}
+        </>
+      )}
       <View style={styles.row}>
         <GameButton style={styles.half} label="다른 곳 고르기" color="white" size="sm" icon={<Icon name="map" size={24} />} onPress={() => (playEffect('tap'), backToPick())} />
         <GameButton style={styles.half} label="메뉴로" color="navy" size="sm" onPress={() => (playEffect('tap'), setScreen('menu'))} />
@@ -64,5 +88,6 @@ const styles = StyleSheet.create({
   name: { fontFamily: FONT.button, fontSize: 18, color: INK },
   address: { fontFamily: FONT.body, fontSize: 12, color: '#6b7590' },
   row: { flexDirection: 'row', gap: 10 },
+  warn: { fontFamily: FONT.body, fontSize: 13, color: '#b45309', textAlign: 'center' },
   half: { flex: 1 },
 })

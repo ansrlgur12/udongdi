@@ -3,8 +3,10 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useGame } from '../store/game'
 import { useProfile } from '../store/profile'
+import { useSave } from '../lib/saveGame'
 import { playEffect } from '../lib/sound'
 import { MissionSheet, useHasReward } from './MissionSheet'
+import { LabSheet, RankSheet } from './MetaSheets'
 import { Icon } from './Icon'
 import { SettingsButton } from './SoundSettings'
 import { GameButton } from './GameButton'
@@ -18,12 +20,15 @@ const MENU_BG = require('../../assets/main/menu-bg.jpg')
 /**
  * 첫 화면: 타이틀, 연구소 돈, 출석, 게임 시작, 미션.
  * 그림(배경·타이틀 로고)은 아직 없어서 글자와 단색으로 그린다 (docs/IMAGES.md).
- * 연구소·랭킹 메뉴는 7단계에서 붙인다.
+ * 연구소(게임 밖 영구 업그레이드)·동네 랭킹·미션은 아래 시트로 연다.
  */
 export function MainMenu() {
   const insets = useSafeAreaInsets()
   const openPick = useGame((s) => s.openPick)
-  const [missions, setMissions] = useState(false)
+  const resume = useGame((s) => s.resume)
+  const save = useSave((s) => s.meta)
+  const [sheet, setSheet] = useState<'missions' | 'lab' | 'rank' | null>(null)
+  const setMissions = (open: boolean) => setSheet(open ? 'missions' : null)
   const coins = useProfile((s) => s.profile?.coins)
   const profileError = useProfile((s) => s.error)
   const attended = useProfile((s) => s.profile?.attendance.claimedToday ?? true)
@@ -34,6 +39,7 @@ export function MainMenu() {
   // 메뉴에 올 때마다 연구소 돈·미션을 새로 받는다
   useEffect(() => {
     void useProfile.getState().refresh()
+    void useSave.getState().refresh()
   }, [])
 
   // 보상을 받으면 잠깐 "+15"
@@ -69,8 +75,21 @@ export function MainMenu() {
           {!attended && (
             <GameButton label="오늘의 출석 보상 받기" color="green" size="sm" icon={<Icon name="gift" size={26} />} onPress={() => (playEffect('win'), useProfile.getState().attend())} />
           )}
-          <GameButton label="게임 시작" sub="우리 동네 고르기" color="yellow" size="lg" icon={<Icon name="map" size={40} />} onPress={() => (playEffect('tap'), openPick())} />
-          <GameButton label="미션" color="white" size="sm" icon={<Icon name="clipboard" size={26} />} badge={hasReward} onPress={() => (playEffect('tap'), setMissions(true))} />
+          {save && (
+            <GameButton
+              label="이어하기"
+              sub={`${save.mode === 'wave' ? '웨이브 모드' : '인피니티 모드'} · ${save.wave}웨이브까지 막은 기지`}
+              color="green"
+              size="md"
+              onPress={() => (playEffect('tap'), void resume())}
+            />
+          )}
+          <GameButton label={save ? '새 게임' : '게임 시작'} sub="우리 동네 고르기" color="yellow" size="lg" icon={<Icon name="map" size={40} />} onPress={() => (playEffect('tap'), openPick())} />
+          <View style={styles.row}>
+            <GameButton style={styles.third} label="연구소" color="purple" size="sm" icon={<Icon name="research" size={24} />} onPress={() => (playEffect('tap'), setSheet('lab'))} />
+            <GameButton style={styles.third} label="랭킹" color="white" size="sm" icon={<Icon name="trophy" size={24} />} onPress={() => (playEffect('tap'), setSheet('rank'))} />
+            <GameButton style={styles.third} label="미션" color="white" size="sm" icon={<Icon name="clipboard" size={24} />} badge={hasReward} onPress={() => (playEffect('tap'), setMissions(true))} />
+          </View>
         </View>
       </View>
 
@@ -83,11 +102,13 @@ export function MainMenu() {
         </View>
       )}
 
-      {missions && (
+      {sheet && (
         <View style={styles.sheetLayer}>
-          <Pressable style={[styles.sheetDim, { top: -insets.top, bottom: -insets.bottom }]} onPress={() => setMissions(false)} />
+          <Pressable style={[styles.sheetDim, { top: -insets.top, bottom: -insets.bottom }]} onPress={() => setSheet(null)} />
           <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.sheetContent}>
-            <MissionSheet onClose={() => setMissions(false)} />
+            {sheet === 'missions' && <MissionSheet onClose={() => setSheet(null)} />}
+            {sheet === 'lab' && <LabSheet onClose={() => setSheet(null)} />}
+            {sheet === 'rank' && <RankSheet onClose={() => setSheet(null)} />}
           </ScrollView>
         </View>
       )}
@@ -115,6 +136,8 @@ const styles = StyleSheet.create({
   logo: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6 },
   tagline: { fontFamily: FONT.body, fontSize: 14, color: '#ffffff', marginTop: 8, textShadowColor: '#000000', textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },
   bottom: { gap: 10 },
+  row: { flexDirection: 'row', gap: 8 },
+  third: { flex: 1 },
   error: { fontFamily: FONT.body, fontSize: 13, color: '#fecaca', textAlign: 'center' },
   toast: { position: 'absolute', top: 70, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6 },
   toastText: { fontFamily: FONT.title, fontSize: 26, color: '#ffda6b' },
