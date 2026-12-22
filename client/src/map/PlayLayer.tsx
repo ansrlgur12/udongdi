@@ -13,12 +13,10 @@ import {
   type Mesh,
   MeshBasicMaterial,
   MeshLambertMaterial,
-  OctahedronGeometry,
   Points,
   PointsMaterial,
   Shape,
   ShapeGeometry,
-  SphereGeometry,
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { StoreKind, Vec2 } from '@udongdi/shared/types'
@@ -28,9 +26,25 @@ import { placingEnds, prevXY, storeRing, usePlay, type MenuMark } from '../store
 import { buildRibbon } from './RoadMesh'
 import { heightAt } from './terrain'
 import { followTarget, type CameraRig } from './cameraRig'
+import {
+  barracksGeometry,
+  barricadePostGeometry,
+  barricadeUnitGeometry,
+  bossGeometry,
+  heroGeometry,
+  markerGeometry,
+  monsterGeometry,
+  ruinGeometry,
+  towerGeometry,
+  troopGeometry,
+  workerGeometry,
+  type MarkerKind,
+  type MarkerState,
+} from './models'
 
 /**
- * 4단계 게임 화면의 3D: 가게(색칠한 지붕 + 떠 있는 표시), 바리게이트, 타워·병영, 몬스터·병력·캐릭터, 탭한 곳 미리 보기.
+ * 게임 화면의 3D: 가게(색칠한 지붕 + 떠 있는 가게 모양 표시), 바리게이트(공사장 가림막), 타워·병영·무너진 자리,
+ * 몬스터·보스·병사·작업자·캐릭터(models.ts), 탭한 곳 미리 보기.
  * 판 계산은 store/play가 틱마다 하고, 여기는 매 프레임 틱 사이를 보간해 그린다.
  */
 
@@ -56,6 +70,7 @@ export const PLAY_COLORS = {
 const MONSTER_CAP = 600
 const TROOP_CAP = 200
 const WORKER_CAP = 16
+const BOSS_CAP = 8
 /** 카메라가 이보다 멀면 몬스터를 빨간 점으로 */
 const DOT_DISTANCE_M = 800
 const LIFT = 1.5
@@ -65,18 +80,6 @@ function widthFor(distance: number) {
   if (distance < 1000) return 6
   if (distance < 2500) return 12
   return 24
-}
-
-/** 원뿔 몸 + 공 머리. 발이 y=0, 앞이 +x */
-function bodyGeometry(): BufferGeometry {
-  const body = new ConeGeometry(0.7, 1.8, 6)
-  body.translate(0, 0.9, 0)
-  const head = new SphereGeometry(0.45, 6, 4)
-  head.translate(0.15, 2.1, 0)
-  const g = mergeGeometries([body.toNonIndexed(), head.toNonIndexed()])!
-  body.dispose()
-  head.dispose()
-  return g
 }
 
 const overlay = (color: string, opacity = 0.95) => new MeshBasicMaterial({ color, depthTest: false, depthWrite: false, transparent: true, opacity })
@@ -95,31 +98,31 @@ const ROOF_MATS: Record<StoreKind | 'mine' | 'lost', MeshBasicMaterial> = {
   mine: overlay(PLAY_COLORS.mine, 0.85),
   lost: overlay(PLAY_COLORS.lost, 0.85),
 }
-/** 떠 있는 가게 표시 (보석 모양) */
-const GEM_GEO = new OctahedronGeometry(1, 0)
-const GEM_MAT = new MeshBasicMaterial({ color: '#ffffff', depthTest: false, depthWrite: false, transparent: true })
+/** 꼭짓점 색으로 칠한 모델 재질. 저녁 판에서도 잘 보이게 조금 스스로 밝힌다 */
+const modelMat = (glow = '#3a3a3a') => new MeshLambertMaterial({ vertexColors: true, emissive: new Color(glow) })
+const MODEL_MAT = modelMat()
+const MARKER_MAT = modelMat('#6b6b6b')
+/** 가게 표시 모델 (종류·상태마다 한 번만 만든다) */
+const markerCache = new Map<string, BufferGeometry>()
+function markerGeo(kind: MarkerKind, state: MarkerState) {
+  const key = `${kind}:${state}`
+  let g = markerCache.get(key)
+  if (!g) markerCache.set(key, (g = markerGeometry(kind, state)))
+  return g
+}
 /** 가게 종류별 표시 크기 */
-const GEM_SIZE: Record<StoreKind, number> = { small: 1, mid: 1.3, big: 1.7 }
+const MARKER_SIZE: Record<MarkerKind, number> = { small: 0.9, mid: 1.05, big: 1.2, base: 1.45 }
 
-const TOWER_GEO = (() => {
-  const g = new CylinderGeometry(2.5, 3.5, 14, 8)
-  g.translate(0, 7, 0)
-  return g
-})()
-const BARRACKS_GEO = (() => {
-  const g = new BoxGeometry(10, 5, 10)
-  g.translate(0, 2.5, 0)
-  return g
-})()
-const TOWER_MAT = new MeshLambertMaterial({ color: PLAY_COLORS.tower })
-const BARRACKS_MAT = new MeshLambertMaterial({ color: PLAY_COLORS.barracks })
+const TOWER_GEO = towerGeometry()
+const BARRACKS_GEO = barracksGeometry()
 /** 무너진 타워·병영 자리 (다시 못 짓는다) */
-const RUIN_GEO = (() => {
-  const g = new BoxGeometry(9, 1.5, 9)
-  g.translate(0, 0.75, 0)
-  return g
-})()
-const RUIN_MAT = new MeshLambertMaterial({ color: '#44403c' })
+const RUIN_GEO = ruinGeometry()
+const BAR_UNIT_GEO = barricadeUnitGeometry()
+const BAR_POST_GEO = barricadePostGeometry()
+/** 이 선 굵기(멀리 본 카메라)부터는 바리게이트를 3D 대신 노란 띠로 */
+const BAR_FLAT_WIDTH = 6
+const BAR_CAP = 64
+
 /** 무너진 자리에서 타오르는 불 (기획서: 곳곳에 불타는 오브젝트) */
 const FIRE_GEO = (() => {
   const g = new ConeGeometry(3, 8, 7)
@@ -148,6 +151,7 @@ const RALLY_GEO = (() => {
   flag.translate(2, 7.7, 0)
   return mergeGeometries([pole.toNonIndexed(), flag.toNonIndexed()])!
 })()
+const RALLY_MAT = new MeshLambertMaterial({ color: '#14b8a6', emissive: new Color('#0f3d3a') })
 
 function ringSegs(ring: number[], out: Array<[Vec2, Vec2]> = []) {
   for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) out.push([{ x: ring[j], y: ring[j + 1] }, { x: ring[i], y: ring[i + 1] }])
@@ -220,25 +224,18 @@ const Stores = memo(function Stores({ world, width }: { world: World; width: num
   }, [roofs, width])
   useEffect(() => () => outline?.dispose(), [outline])
 
-  const gems = useMemo(() => {
-    const mesh = new InstancedMesh(GEM_GEO, GEM_MAT, Math.max(1, roofs.length))
-    mesh.frustumCulled = false
-    mesh.renderOrder = 18
-    const m = new Matrix4()
-    const color = new Color()
-    // 멀리서도 보이게: 선 굵기 단계(width)에 맞춰 키운다
-    const base = 2.5 * (width / 3)
-    roofs.forEach((r, i) => {
-      const s = base * GEM_SIZE[r.kind]
-      m.makeScale(s, s * 1.4, s)
-      m.setPosition(r.c.x, r.top + 6 + s * 1.6, -r.c.y)
-      mesh.setMatrixAt(i, m)
-      mesh.setColorAt(i, color.set(r.mine ? PLAY_COLORS.mine : r.lost ? PLAY_COLORS.lost : STORE_PLAY_COLORS[r.kind]))
+  // 떠 있는 가게 표시: 천천히 돌고 오르내린다. 멀리서도 보이게 선 굵기 단계(width)에 맞춰 키운다
+  const markerRefs = useRef<Array<Mesh | null>>([])
+  const base = usePlay.getState().game?.state.players[0].base ?? -1
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime
+    markerRefs.current.forEach((m, i) => {
+      if (!m) return
+      m.rotation.y = t * 0.9 + i
+      m.position.y = (m.userData.y as number) + Math.sin(t * 2 + i) * 0.6
     })
-    mesh.count = roofs.length
-    return mesh
-  }, [roofs, width])
-  useEffect(() => () => gems.dispose(), [gems])
+  })
+  const scaleK = 1.6 * (width / 3)
 
   return (
     <>
@@ -246,7 +243,26 @@ const Stores = memo(function Stores({ world, width }: { world: World; width: num
         <mesh key={i} geometry={r.geometry} material={r.mat} renderOrder={10} frustumCulled={false} />
       ))}
       {outline && <mesh geometry={outline} material={MATS.mineLine} renderOrder={11} frustumCulled={false} />}
-      <primitive object={gems} />
+      {roofs.map((r, i) => {
+        const kind: MarkerKind = i === base ? 'base' : r.kind
+        const sc = scaleK * MARKER_SIZE[kind]
+        const y = r.top + 2 + sc
+        return (
+          <mesh
+            key={`m${i}`}
+            ref={(m) => {
+              markerRefs.current[i] = m
+              if (m) m.userData.y = y
+            }}
+            geometry={markerGeo(kind, r.mine ? 'mine' : r.lost ? 'lost' : 'free')}
+            material={MARKER_MAT}
+            position={[r.c.x, y, -r.c.y]}
+            scale={sc}
+            renderOrder={18}
+            frustumCulled={false}
+          />
+        )
+      })}
     </>
   )
 })
@@ -264,9 +280,53 @@ const Structures = memo(function Structures({ world, width }: { world: World; wi
       if (!b.alive) continue
       segs.push([{ x: b.x1, y: b.y1 }, { x: b.x2, y: b.y2 }])
     }
-    return segs.length > 0 ? buildRibbon(segs, Math.max(4, width * 1.6), LIFT + 0.5) : null
+    return segs.length > 0 && width >= BAR_FLAT_WIDTH ? buildRibbon(segs, Math.max(4, width * 1.6), LIFT + 0.5) : null
   }, [world, width, version])
   useEffect(() => () => bars?.dispose(), [bars])
+
+  // 가까이서는 공사장 가림막(길이만큼 늘린 판 + 양 끝 기둥). 레벨이 오를수록 조금 높다
+  const fences = useMemo(() => {
+    const panels = new InstancedMesh(BAR_UNIT_GEO, MODEL_MAT, BAR_CAP)
+    const posts = new InstancedMesh(BAR_POST_GEO, MODEL_MAT, BAR_CAP * 2)
+    panels.frustumCulled = posts.frustumCulled = false
+    const game = usePlay.getState().game
+    let n = 0
+    let pn = 0
+    const m = new Matrix4()
+    const r = new Matrix4()
+    if (game && width < BAR_FLAT_WIDTH)
+      for (const b of game.state.barricades) {
+        if (!b.alive || n >= BAR_CAP) continue
+        const dx = b.x2 - b.x1
+        const dy = b.y2 - b.y1
+        const len = Math.sqrt(dx * dx + dy * dy)
+        const cx = (b.x1 + b.x2) / 2
+        const cy = (b.y1 + b.y2) / 2
+        const hy = 1 + (b.level - 1) * 0.12
+        // 지도 y(북)는 월드 -z라 회전은 +각도
+        const angle = Math.atan2(dy, dx)
+        r.makeRotationY(angle)
+        m.makeScale(len, hy, 1).premultiply(r).setPosition(cx, heightAt(cx, cy), -cy)
+        panels.setMatrixAt(n++, m)
+        for (const [x, y] of [
+          [b.x1, b.y1],
+          [b.x2, b.y2],
+        ]) {
+          m.makeScale(1, hy, 1).premultiply(r).setPosition(x, heightAt(x, y), -y)
+          posts.setMatrixAt(pn++, m)
+        }
+      }
+    panels.count = n
+    posts.count = pn
+    return { panels, posts }
+  }, [world, width, version])
+  useEffect(
+    () => () => {
+      fences.panels.dispose()
+      fences.posts.dispose()
+    },
+    [fences],
+  )
 
   // 타워·병영: 건물 가운데에 기둥(타워)과 상자(병영)
   const built = useMemo(() => {
@@ -287,16 +347,18 @@ const Structures = memo(function Structures({ world, width }: { world: World; wi
     <>
       <mesh geometry={ring} material={MATS.ring} renderOrder={9} frustumCulled={false} />
       {bars && <mesh geometry={bars} material={MATS.barricade} renderOrder={12} frustumCulled={false} />}
+      <primitive object={fences.panels} />
+      <primitive object={fences.posts} />
       {built.map((t) => (
         <mesh
           key={t.i}
           geometry={t.kind === 1 ? TOWER_GEO : t.kind === 2 ? BARRACKS_GEO : RUIN_GEO}
-          material={t.kind === 1 ? TOWER_MAT : t.kind === 2 ? BARRACKS_MAT : RUIN_MAT}
+          material={MODEL_MAT}
           position={[t.x, t.h, -t.y]}
         />
       ))}
       {built.map((t) => t.kind === 3 && <Fire key={`f${t.i}`} x={t.x} y={t.y} h={t.h} />)}
-      {built.map((t) => t.rally && <mesh key={`r${t.i}`} geometry={RALLY_GEO} material={BARRACKS_MAT} position={[t.rally.x, t.rally.h, -t.rally.y]} />)}
+      {built.map((t) => t.rally && <mesh key={`r${t.i}`} geometry={RALLY_GEO} material={RALLY_MAT} position={[t.rally.x, t.rally.h, -t.rally.y]} />)}
     </>
   )
 })
@@ -346,9 +408,9 @@ const Preview = memo(function Preview({ world, width }: { world: World; width: n
 const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig }) {
   const dpr = useThree((s) => s.gl.getPixelRatio())
   const meshes = useMemo(() => {
-    const body = bodyGeometry()
-    const make = (color: string, cap: number) => {
-      const m = new InstancedMesh(body, new MeshLambertMaterial({ color }), cap)
+    const geos = { monster: monsterGeometry(), boss: bossGeometry(), troop: troopGeometry(), worker: workerGeometry(), hero: heroGeometry() }
+    const make = (geo: BufferGeometry, cap: number) => {
+      const m = new InstancedMesh(geo, MODEL_MAT, cap)
       m.instanceMatrix.setUsage(DynamicDrawUsage)
       m.frustumCulled = false
       m.renderOrder = 20
@@ -363,18 +425,27 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
     const dots = new Points(g, new PointsMaterial({ color: PLAY_COLORS.monster, size: 4 * dpr, sizeAttenuation: false, depthTest: false, transparent: true }))
     dots.frustumCulled = false
     dots.renderOrder = 21
-    return { monsters: make(PLAY_COLORS.monster, MONSTER_CAP), troops: make(PLAY_COLORS.troop, TROOP_CAP), workers: make(PLAY_COLORS.worker, WORKER_CAP), player: make(PLAY_COLORS.player, 2), dots, body }
+    return {
+      monsters: make(geos.monster, MONSTER_CAP),
+      bosses: make(geos.boss, BOSS_CAP),
+      troops: make(geos.troop, TROOP_CAP),
+      workers: make(geos.worker, WORKER_CAP),
+      player: make(geos.hero, 2),
+      dots,
+      geos,
+    }
   }, [dpr])
   useEffect(
     () => () => {
-      meshes.body.dispose()
+      Object.values(meshes.geos).forEach((g) => g.dispose())
       meshes.dots.geometry.dispose()
     },
     [meshes],
   )
 
   const cur = useMemo(() => ({ x: 0, y: 0 }), [])
-  useFrame((_, delta) => {
+  useFrame(({ clock }, delta) => {
+    const time = clock.elapsedTime
     const alpha = usePlay.getState().frame(delta)
     const game = usePlay.getState().game
     if (!game) return
@@ -392,8 +463,10 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
       const dy = prev ? cur.y - prev.y : 0
       return { x, y, dx, dy }
     }
+    /** 걷는 중이면 통통 튀게 (번호마다 박자를 달리) */
     const write = (mesh: InstancedMesh, n: number, x: number, y: number, dx: number, dy: number, scale: number) => {
       const len = Math.sqrt(dx * dx + dy * dy)
+      const bob = len > 1e-4 ? Math.abs(Math.sin(time * 10 + n * 1.7)) * 0.12 * scale : 0
       const c = (len > 1e-6 ? dx / len : 1) * scale
       const s = (len > 1e-6 ? dy / len : 0) * scale
       const a = mesh.instanceMatrix.array as Float32Array
@@ -411,7 +484,7 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
       a[o + 10] = c
       a[o + 11] = 0
       a[o + 12] = x
-      a[o + 13] = heightAt(x, y)
+      a[o + 13] = heightAt(x, y) + bob
       a[o + 14] = -y
       a[o + 15] = 1
     }
@@ -430,13 +503,20 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
       meshes.dots.geometry.setDrawRange(0, n)
       meshes.dots.geometry.attributes.position.needsUpdate = true
       meshes.monsters.count = 0
+      meshes.bosses.count = 0
     } else {
+      let mn = 0
+      let bn = 0
       for (let i = 0; i < n; i++) {
         const p = place(mons[i], null, mons[i].x, mons[i].y)
-        write(meshes.monsters, i, p.x, p.y, p.dx, p.dy, 1.6)
+        if (mons[i].boss > 0) {
+          if (bn < BOSS_CAP) write(meshes.bosses, bn++, p.x, p.y, p.dx, p.dy, mons[i].boss >= 20 ? 5.5 : 4.2)
+        } else write(meshes.monsters, mn++, p.x, p.y, p.dx, p.dy, 1.6)
       }
-      meshes.monsters.count = n
+      meshes.monsters.count = mn
+      meshes.bosses.count = bn
       meshes.monsters.instanceMatrix.needsUpdate = true
+      meshes.bosses.instanceMatrix.needsUpdate = true
       meshes.dots.geometry.setDrawRange(0, 0)
     }
 
@@ -444,7 +524,8 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
     const tn = Math.min(troops.length, TROOP_CAP)
     for (let i = 0; i < tn; i++) {
       const p = place(troops[i], null, troops[i].x, troops[i].y)
-      write(meshes.troops, i, p.x, p.y, p.dx, p.dy, far ? 5 : 1.4)
+      // 티어가 높을수록 조금 크게
+      write(meshes.troops, i, p.x, p.y, p.dx, p.dy, (far ? 5 : 1.4) * (1 + (troops[i].tier - 1) * 0.18))
     }
     meshes.troops.count = tn
     meshes.troops.instanceMatrix.needsUpdate = true
@@ -473,6 +554,7 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
   return (
     <>
       <primitive object={meshes.monsters} />
+      <primitive object={meshes.bosses} />
       <primitive object={meshes.troops} />
       <primitive object={meshes.workers} />
       <primitive object={meshes.player} />
