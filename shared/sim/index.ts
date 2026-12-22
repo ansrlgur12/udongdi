@@ -27,6 +27,7 @@ export {
   troopDamage,
   troopMaxHp,
   upgradeCost,
+  type FxEvent,
   type GameOptions,
   type LabItem,
   type StatResearch,

@@ -190,6 +190,40 @@ export interface Game {
   world: World
   state: GameState
   cache: Cache
+  /**
+   * 화면 연출용 공격 기록 (앱이 [] 를 넣어 두면 틱마다 쌓고, 앱이 읽고 비운다).
+   * 판 상태(state)가 아니라 해시·저장에 들어가지 않고, 판 계산에도 쓰지 않는다. 시뮬레이터는 넣지 않는다
+   */
+  fx?: FxEvent[]
+}
+
+/** 공격 연출 하나: 누가(who) (ax, ay)에서 (bx, by)를 쳤다 */
+export interface FxEvent {
+  kind: 'melee' | 'boss' | 'troop' | 'tower' | 'repair'
+  who: object | null
+  ax: number
+  ay: number
+  bx: number
+  by: number
+}
+
+function fx(game: Game, kind: FxEvent['kind'], who: object | null, ax: number, ay: number, bx: number, by: number) {
+  game.fx?.push({ kind, who, ax, ay, bx, by })
+}
+
+/** 구조물 번호(가게, 100000+건물)의 자리 */
+function structureXY(game: Game, id: number): Point {
+  const w = id >= 100000 ? game.world.buildings[id - 100000] : game.world.stores[id]
+  return { x: w.x, y: w.y }
+}
+
+/** 선분에서 (x, y)에 가장 가까운 점 */
+function closestOnSeg(x: number, y: number, x1: number, y1: number, x2: number, y2: number): Point {
+  const dx = x2 - x1
+  const dy = y2 - y1
+  const l2 = dx * dx + dy * dy
+  const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / l2)) : 0
+  return { x: x1 + dx * t, y: y1 + dy * t }
 }
 
 interface Cache {
@@ -1036,6 +1070,7 @@ function moveMonsters(game: Game) {
       if (m.cooldown <= 0) {
         damageUnit(game, unitRef[hit], damage)
         m.cooldown = cooldown
+        if (!boss) fx(game, 'melee', m, m.x, m.y, unitXY[hit * 2], unitXY[hit * 2 + 1])
       }
       continue
     }
@@ -1062,6 +1097,10 @@ function moveMonsters(game: Game) {
       } else if (m.cooldown <= 0 && field.goal[c] >= 0) {
         damageStructure(game, field.goal[c], damage)
         m.cooldown = cooldown
+        if (!boss) {
+          const at = structureXY(game, field.goal[c])
+          fx(game, 'melee', m, m.x, m.y, at.x, at.y)
+        }
       }
       continue
     }
@@ -1074,6 +1113,10 @@ function moveMonsters(game: Game) {
         if (m.cooldown <= 0) {
           damageBarricade(game, bar[nc], damage)
           m.cooldown = cooldown
+          if (!boss) {
+            const at = closestOnSeg(m.x, m.y, b.x1, b.y1, b.x2, b.y2)
+            fx(game, 'melee', m, m.x, m.y, at.x, at.y)
+          }
         }
         continue
       }
@@ -1201,6 +1244,7 @@ function bossShoot(game: Game, m: MonsterState, range: number, unitXY: number[],
   const r2 = range * range
   let best = r2
   let target: (() => void) | null = null
+  const tp = { x: 0, y: 0 }
   const boss = bossStats(m.boss)!
   for (let k = 0; k < unitRef.length; k++) {
     const d = dist2(m.x, m.y, unitXY[k * 2], unitXY[k * 2 + 1])
@@ -1208,6 +1252,8 @@ function bossShoot(game: Game, m: MonsterState, range: number, unitXY: number[],
       best = d
       const ref = unitRef[k]
       target = () => damageUnit(game, ref, boss.damage)
+      tp.x = unitXY[k * 2]
+      tp.y = unitXY[k * 2 + 1]
     }
   }
   state.stores.forEach((s, i) => {
@@ -1216,6 +1262,8 @@ function bossShoot(game: Game, m: MonsterState, range: number, unitXY: number[],
     if (d <= best) {
       best = d
       target = () => damageStructure(game, i, boss.damage)
+      tp.x = world.stores[i].x
+      tp.y = world.stores[i].y
     }
   })
   state.buildings.forEach((b, i) => {
@@ -1224,6 +1272,8 @@ function bossShoot(game: Game, m: MonsterState, range: number, unitXY: number[],
     if (d <= best) {
       best = d
       target = () => damageStructure(game, 100000 + i, boss.damage)
+      tp.x = world.buildings[i].x
+      tp.y = world.buildings[i].y
     }
   })
   state.barricades.forEach((b, i) => {
@@ -1233,12 +1283,16 @@ function bossShoot(game: Game, m: MonsterState, range: number, unitXY: number[],
     if (d <= best) {
       best = d
       target = () => damageBarricade(game, i, boss.damage)
+      const at = closestOnSeg(m.x, m.y, b.x1, b.y1, b.x2, b.y2)
+      tp.x = at.x
+      tp.y = at.y
     }
   })
   if (!target) return false
   if (m.cooldown <= 0) {
     ;(target as () => void)()
     m.cooldown = boss.cooldown
+    fx(game, 'boss', m, m.x, m.y, tp.x, tp.y)
   }
   return true
 }
@@ -1324,6 +1378,8 @@ function structuresAct(game: Game) {
       const t = nearestMonster(state, world.buildings[i].x, world.buildings[i].y, SIM.tower.range)
       if (t >= 0) {
         const p = state.players[b.owner]
+        const mt = state.monsters[t]
+        fx(game, 'tower', b, world.buildings[i].x, world.buildings[i].y, mt.x, mt.y)
         hitMonster(game, t, towerDamage(p), b.owner)
         b.cooldown = towerCooldown(p)
       }
@@ -1379,6 +1435,7 @@ function troopsAct(game: Game) {
     if (k >= 0) {
       if (t.cooldown <= 0) {
         const p = state.players[t.owner]
+        fx(game, 'troop', t, t.x, t.y, state.monsters[k].x, state.monsters[k].y)
         hitMonster(game, k, troopDamage(p, t.tier), t.owner)
         t.cooldown = troopCooldown(p)
       }
@@ -1421,6 +1478,19 @@ function workersAct(game: Game) {
       const r = repairHp(game, w.owner, w.job)!
       const hp = Math.min(r.max, r.hp + repairRate(state.players[w.owner]) * DT)
       setRepairHp(game, w.job, hp)
+      if (game.fx && state.tick % 5 === 0) {
+        const j = w.job
+        const tgt =
+          j >= BUILDING_JOB
+            ? world.buildings[j - BUILDING_JOB]
+            : j >= STORE_JOB
+              ? world.stores[j - STORE_JOB]
+              : (() => {
+                  const b = state.barricades[j]
+                  return closestOnSeg(w.x, w.y, b.x1, b.y1, b.x2, b.y2)
+                })()
+        fx(game, 'repair', w, w.x, w.y, tgt.x, tgt.y)
+      }
       continue
     }
     // 갈 수 없게 됐으면(바리게이트에 막힘) 내려놓고 다음 틱에 다른 걸 찾는다

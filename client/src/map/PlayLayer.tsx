@@ -41,6 +41,7 @@ import {
   type MarkerKind,
   type MarkerState,
 } from './models'
+import { attackAnim, facing, LUNGE_S, PlayEffects, takeFx } from './PlayEffects'
 
 /**
  * 게임 화면의 3D: 가게(색칠한 지붕 + 떠 있는 가게 모양 표시), 바리게이트(공사장 가림막), 타워·병영·무너진 자리,
@@ -446,9 +447,13 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
   const cur = useMemo(() => ({ x: 0, y: 0 }), [])
   useFrame(({ clock }, delta) => {
     const time = clock.elapsedTime
+    const g0 = usePlay.getState().game
+    // 공격 기록을 받기 시작 (틱을 돌리기 전에)
+    if (g0 && !g0.fx) g0.fx = []
     const alpha = usePlay.getState().frame(delta)
     const game = usePlay.getState().game
     if (!game) return
+    if (game.fx) takeFx(game.fx, game.world, time)
     const { state } = game
     const far = rig.distance > DOT_DISTANCE_M
 
@@ -459,14 +464,41 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
       const prev = prevXY.get(obj)
       const x = prev ? prev.x + (cur.x - prev.x) * alpha : cur.x
       const y = prev ? prev.y + (cur.y - prev.y) * alpha : cur.y
-      const dx = prev ? cur.x - prev.x : 0
-      const dy = prev ? cur.y - prev.y : 0
-      return { x, y, dx, dy }
+      let dx = prev ? cur.x - prev.x : 0
+      let dy = prev ? cur.y - prev.y : 0
+      const moving = dx * dx + dy * dy > 1e-8
+      // 서 있으면 마지막으로 걷거나 공격한 쪽을 본다
+      if (moving) facing.set(obj, { x: dx, y: dy })
+      const att = attackAnim.get(obj)
+      let ox = 0
+      let oy = 0
+      let lift = 0
+      if (att) {
+        const k = (time - att.t0) / LUNGE_S
+        if (k >= 1 || k < 0) attackAnim.delete(obj)
+        else {
+          const w = Math.sin(Math.PI * k)
+          // 몬스터는 덮치고, 보스는 쏘며 움찔 물러나고, 병사는 반동, 작업자는 두드리며 들썩
+          const amount = att.kind === 'melee' ? 1.1 : att.kind === 'boss' ? -1.5 : att.kind === 'troop' ? -0.3 : att.kind === 'repair' ? 0.35 : 0
+          ox = att.dx * amount * w
+          oy = att.dy * amount * w
+          if (att.kind === 'repair') lift = w * 0.35
+          if (att.kind === 'melee') lift = w * 0.4
+        }
+      }
+      if (!moving) {
+        const f = facing.get(obj)
+        if (f) {
+          dx = f.x
+          dy = f.y
+        }
+      }
+      return { x: x + ox, y: y + oy, dx, dy, moving, lift }
     }
     /** 걷는 중이면 통통 튀게 (번호마다 박자를 달리) */
-    const write = (mesh: InstancedMesh, n: number, x: number, y: number, dx: number, dy: number, scale: number) => {
+    const write = (mesh: InstancedMesh, n: number, x: number, y: number, dx: number, dy: number, scale: number, moving = true, lift = 0) => {
       const len = Math.sqrt(dx * dx + dy * dy)
-      const bob = len > 1e-4 ? Math.abs(Math.sin(time * 10 + n * 1.7)) * 0.12 * scale : 0
+      const bob = (moving ? Math.abs(Math.sin(time * 10 + n * 1.7)) * 0.12 * scale : 0) + lift * scale
       const c = (len > 1e-6 ? dx / len : 1) * scale
       const s = (len > 1e-6 ? dy / len : 0) * scale
       const a = mesh.instanceMatrix.array as Float32Array
@@ -510,8 +542,8 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
       for (let i = 0; i < n; i++) {
         const p = place(mons[i], null, mons[i].x, mons[i].y)
         if (mons[i].boss > 0) {
-          if (bn < BOSS_CAP) write(meshes.bosses, bn++, p.x, p.y, p.dx, p.dy, mons[i].boss >= 20 ? 5.5 : 4.2)
-        } else write(meshes.monsters, mn++, p.x, p.y, p.dx, p.dy, 1.6)
+          if (bn < BOSS_CAP) write(meshes.bosses, bn++, p.x, p.y, p.dx, p.dy, mons[i].boss >= 20 ? 5.5 : 4.2, p.moving, p.lift)
+        } else write(meshes.monsters, mn++, p.x, p.y, p.dx, p.dy, 1.6, p.moving, p.lift)
       }
       meshes.monsters.count = mn
       meshes.bosses.count = bn
@@ -525,7 +557,7 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
     for (let i = 0; i < tn; i++) {
       const p = place(troops[i], null, troops[i].x, troops[i].y)
       // 티어가 높을수록 조금 크게
-      write(meshes.troops, i, p.x, p.y, p.dx, p.dy, (far ? 5 : 1.4) * (1 + (troops[i].tier - 1) * 0.18))
+      write(meshes.troops, i, p.x, p.y, p.dx, p.dy, (far ? 5 : 1.4) * (1 + (troops[i].tier - 1) * 0.18), p.moving, p.lift)
     }
     meshes.troops.count = tn
     meshes.troops.instanceMatrix.needsUpdate = true
@@ -534,7 +566,7 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
     const wn = Math.min(workers.length, WORKER_CAP)
     for (let i = 0; i < wn; i++) {
       const p = place(workers[i], null, workers[i].x, workers[i].y)
-      write(meshes.workers, i, p.x, p.y, p.dx, p.dy, far ? 5 : 1.2)
+      write(meshes.workers, i, p.x, p.y, p.dx, p.dy, far ? 5 : 1.2, p.moving, p.lift)
     }
     meshes.workers.count = wn
     meshes.workers.instanceMatrix.needsUpdate = true
@@ -544,7 +576,7 @@ const Units = memo(function Units({ world, rig }: { world: World; rig: CameraRig
     if (me.alive) {
       // 캐릭터는 길 밖도 다닌다 (x, y가 실제 자리)
       const p = place(me, null, me.x, me.y)
-      write(meshes.player, 0, p.x, p.y, p.dx, p.dy, far ? 10 : 2.6)
+      write(meshes.player, 0, p.x, p.y, p.dx, p.dy, far ? 10 : 2.6, p.moving)
       meshes.player.count = 1
       followTarget.set(p.x, heightAt(p.x, p.y), -p.y)
     } else meshes.player.count = 0
@@ -583,6 +615,7 @@ export const PlayLayer = memo(function PlayLayer({ rig }: { rig: CameraRig }) {
       <Structures world={world} width={width} />
       <Preview world={world} width={width} />
       <Units world={world} rig={rig} />
+      <PlayEffects />
     </>
   )
 })
