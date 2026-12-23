@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { LatLng, StoreKind } from '@udongdi/shared/types'
 import {
+  buildingDoor,
   applyCommand,
   barricadeLimit,
   barricadesUp,
@@ -230,6 +231,8 @@ interface PlayStore {
   pickAllTroops: () => void
   /** 고른 부대를 원래 자리(병영 앞·본진 앞)로 */
   rallyHome: () => void
+  /** 본진이 없을 때: 캐릭터에서 가장 가까운 가게로 걸어가 본진으로 점령 */
+  captureNearest: () => void
   /** 바리게이트 놓기: 돌리기(도), 길이(m) 바꾸기, 놓기, 그만 */
   /** 바리게이트 그리기를 시작한다 (아래 버튼) */
   placeBegin: () => void
@@ -548,6 +551,8 @@ function buildingMenu(game: Game, b: number, ring: number[] | null): Menu {
         disabled: far,
       },
       { label: '병영', cost: SIM.barracks.cost, detail: far ?? `병력(${troopCost(p)})을 뽑아요`, cmd: { kind: 'barracks', building: b }, disabled: far },
+      // 멀면: 캐릭터를 그 건물로 걸어가게 (가까워지면 다시 탭)
+      ...(far ? [{ label: '이 건물로 걸어가기', detail: '가까이 가면 다시 탭해서 지어요', cmd: { kind: 'move' as const, x: round1(buildingDoor(world, b).x), y: round1(buildingDoor(world, b).y) } }] : []),
     ],
   }
 }
@@ -786,6 +791,25 @@ export const usePlay = create<PlayStore>((set, get) => {
 
     closeMenu: () => set({ menu: null }),
     cancelRally: () => set({ rallyFrom: null }),
+    captureNearest() {
+      const game = get().game
+      if (!game) return
+      const { world, state } = game
+      const p = state.players[0]
+      let best = -1
+      let bestD = Infinity
+      world.stores.forEach((st, i) => {
+        if (state.stores[i].owner >= 0) return
+        const d = (st.x - p.x) * (st.x - p.x) + (st.y - p.y) * (st.y - p.y)
+        if (d < bestD) {
+          bestD = d
+          best = i
+        }
+      })
+      if (best < 0) return say('점령할 가게가 없어요')
+      if (queue({ kind: 'capture', store: best }, '지금은 점령할 수 없어요'))
+        say(`${world.stores[best].name}(으)로 걸어가 점령해요 · ${SIM.player.captureSeconds}초 동안 가까이 있으면 내 본진`)
+    },
     pickAllTroops() {
       const game = get().game
       if (!game) return

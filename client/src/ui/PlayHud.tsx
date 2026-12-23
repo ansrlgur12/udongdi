@@ -41,7 +41,7 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
   const closePlay = useGame((s) => s.closePlay)
   const center = useGame((s) => s.center)
   const { status, error, snap, speed, toast, menu, rallyFrom, placing, choose, closeMenu, cancelRally, nextSpeed, restart, retry, steer } = usePlay()
-  const { placeBegin, placeRotate, placeLength, placeConfirm, placeCancel, mode, tool, setMode, setTool, pickAllTroops, rallyHome } = usePlay()
+  const { placeBegin, placeRotate, placeLength, placeConfirm, placeCancel, mode, tool, setMode, setTool, pickAllTroops, rallyHome, captureNearest } = usePlay()
 
   // 알림은 잠깐 보이고 사라진다
   const [shownToast, setShownToast] = useState<string | null>(null)
@@ -121,7 +121,8 @@ export function PlayHud({ rig }: { rig: CameraRig }) {
         ) : !snap.hasBase ? (
           <>
             {snap.thin && <Text style={styles.warn}>이 동네는 가게·건물이 적어서 난이도가 어려울 수 있습니다</Text>}
-            <Text style={styles.hint}>색칠된 가게 가까이 가서 탭하면 본진으로 점령해요 (첫 점령 무료)</Text>
+            <Text style={styles.hint}>먼저 본진을 정해요. 아래 버튼을 누르면 가장 가까운 가게로 걸어가 점령해요 (무료). 색칠된 가게를 직접 탭해도 돼요</Text>
+            <GameButton label="가장 가까운 가게를 본진으로" color="yellow" size="sm" onPress={() => (playEffect('tap'), captureNearest())} />
             <View style={styles.legend}>
               {KINDS.map((k) => (
                 <View key={k} style={styles.legendItem}>

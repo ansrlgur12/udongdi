@@ -24,7 +24,7 @@ const MOVE_SLOP_PX = 10
  * 길게 누르기: onLongPress (화면 좌표). 없으면 꺼 둔다
  * 짧게 누르기: onTap (화면 좌표). 없으면 꺼 둔다.
  *   지도를 끌거나 돌리거나 확대하는 중, 그리고 그게 끝난 직후(0.35초)의 탭은 무시한다 (돌리다 건물이 눌리지 않게).
- *   손가락이 10px 넘게 움직였거나 두 손가락이 닿았으면 탭이 아니다
+ *   손가락이 10px 넘게 움직였으면 탭이 아니다
  * 끌어 옮기기: 한 손가락이 닿은 곳에서 drag.start가 true를 돌려주면 지도 대신 그것(핀)을 끈다
  */
 export interface DragHandlers {
@@ -45,9 +45,8 @@ export function CameraGestures({ rig, onLongPress, onTap, drag }: Props) {
   const common = { runOnJS: true, disableReanimated: true } as const
   const [height, setHeight] = useState(1)
   const dragging = useRef(false)
-  /** 지도 조작이 있었던 마지막 시각, 두 손가락 이상 닿아 있는지 */
+  /** 지도 조작(끌기·두 손가락 확대·회전·기울기)이 실제로 있었던 마지막 시각 */
   const lastMove = useRef(0)
-  const multi = useRef(false)
   const moved = () => {
     lastMove.current = Date.now()
   }
@@ -73,14 +72,8 @@ export function CameraGestures({ rig, onLongPress, onTap, drag }: Props) {
     ...common,
     minPointers: 2,
     averageTouches: true,
-    onBegin: () => {
-      multi.current = true
-      moved()
-    },
-    onFinalize: () => {
-      multi.current = false
-      moved()
-    },
+    // 주의: onBegin은 손가락 하나만 닿아도 불린다 (두 손가락이 될 때까지 기다리는 중). 여기서 탭을 막으면 모든 탭이 죽는다.
+    // 두 손가락으로 실제로 움직였을 때(onUpdate)만 지도 조작으로 본다
     onUpdate: (e) => {
       moved()
       rig.pitch = clamp(rig.pitch + e.changeY * PITCH_PER_PX, CAMERA_LIMITS.pitch.min, CAMERA_LIMITS.pitch.max)
@@ -118,7 +111,7 @@ export function CameraGestures({ rig, onLongPress, onTap, drag }: Props) {
     maxDuration: 300,
     maxDistance: MOVE_SLOP_PX,
     onActivate: (e) => {
-      if (multi.current || Date.now() - lastMove.current < TAP_QUIET_MS) return
+      if (Date.now() - lastMove.current < TAP_QUIET_MS) return
       onTap?.(e.x, e.y)
     },
   })
