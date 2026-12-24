@@ -7,7 +7,9 @@
  * 필요: GDAL 명령 (gdalbuildvrt, gdalinfo, gdalwarp). Ubuntu: apt install -y gdal-bin
  * 읽는 파일: .img .tif .tiff .asc .xyz .txt .dem (폴더 안 하위 폴더까지)
  * 결과: data/terrain/grid-dem/<행>/<열>.json  ({ n, heights }, 지도 타일 한 칸 0.01도를 DEM_GRID×DEM_GRID, 약 10m 간격)
- * DEM이 없는 점(바다·범위 밖)은 다듬은 공개 고도 값으로 채운다. 이미 있는 칸은 다시 만든다 (새 파일을 더 받아 다시 돌려도 된다)
+ * DEM이 없는 점(바다·범위 밖)은 다듬은 공개 고도 값으로 채운다.
+ * 도엽 몇 개씩 나눠 넣어도 된다: 이미 만든 칸은 예전 DEM 점(dem 표시)을 지키고 새 DEM 점만 더한다.
+ * 그래서 원본은 넣은 뒤 지워도 된다
  */
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -93,6 +95,8 @@ function sampleGrid(g: { n: number; heights: number[] }, fx: number, fy: number)
   return (h(x0, y0) * (1 - tx) + h(x0 + 1, y0) * tx) * (1 - ty) + (h(x0, y0 + 1) * (1 - tx) + h(x0 + 1, y0 + 1) * tx) * ty
 }
 
+type DemTile = { n: number; heights: number[]; dem?: string }
+
 const OUT = path.join(DATA_DIR, 'terrain', 'grid-dem')
 const n = DEM_GRID
 const d = 1 / TILES_PER_DEG / (n - 1)
@@ -115,19 +119,39 @@ for (let row = row0; row <= row1; row++) {
     for (const v of values) if (v > -500) have++
     if (have === 0) continue
     const key = `${row}_${col}`
+    const dir = path.join(OUT, String(row))
+    const file = path.join(dir, `${col}.json`)
+    // 앞서 넣은 도엽이 이 칸 일부를 채웠으면 그 점은 지킨다
+    let prev: DemTile | null = null
+    try {
+      const got = JSON.parse(readFileSync(file, 'utf8')) as DemTile
+      if (got.n === n && got.dem) prev = got
+    } catch {
+      // 처음 만드는 칸
+    }
+    const prevDem = prev?.dem ? Buffer.from(prev.dem, 'base64') : null
     const fallback = have < n * n ? await terrainTile(key, true) : null
     const heights: number[] = []
+    /** DEM에서 온 점 (1비트씩) */
+    const dem = Buffer.alloc(Math.ceil((n * n) / 8))
     // 파일은 북쪽 줄부터, 격자는 남쪽 줄부터
     for (let i = 0; i < n; i++) {
       for (let j = 0; j < n; j++) {
+        const k = i * n + j
         const v = values[(n - 1 - i) * n + j]
-        const h = v > -500 ? v * 10 : sampleGrid(fallback!, j / (n - 1), i / (n - 1))
+        let h: number
+        if (v > -500) {
+          h = v * 10
+          dem[k >> 3] |= 1 << (k & 7)
+        } else if (prevDem && prevDem[k >> 3] & (1 << (k & 7))) {
+          h = prev!.heights[k]
+          dem[k >> 3] |= 1 << (k & 7)
+        } else h = sampleGrid(fallback!, j / (n - 1), i / (n - 1))
         heights.push(Math.round(Math.max(0, h)))
       }
     }
-    const dir = path.join(OUT, String(row))
     mkdirSync(dir, { recursive: true })
-    writeFileSync(path.join(dir, `${col}.json`), JSON.stringify({ n, heights }))
+    writeFileSync(file, JSON.stringify({ n, heights, dem: dem.toString('base64') }))
     written++
     if (written % 20 === 0) log(`칸 ${written}개 만듦`)
   }

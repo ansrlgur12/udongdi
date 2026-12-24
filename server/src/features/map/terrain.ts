@@ -154,7 +154,8 @@ export async function terrainTile(key: string, smooth = false): Promise<TerrainT
   // 국토지리정보원 DEM(약 10m 격자, scripts/import-dem.ts)이 있는 칸은 그것을 먼저
   if (smooth) {
     try {
-      return JSON.parse(await readFile(path.join(DATA_DIR, 'terrain', 'grid-dem', String(row), `${col}.json`), 'utf8')) as TerrainTile
+      const { n, heights } = JSON.parse(await readFile(path.join(DATA_DIR, 'terrain', 'grid-dem', String(row), `${col}.json`), 'utf8')) as TerrainTile
+      return { n, heights }
     } catch {
       // 없으면 다듬은 공개 고도
     }
