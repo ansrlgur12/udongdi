@@ -1,4 +1,8 @@
 import { Router } from 'express'
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+import type { SceneryTile } from '@udongdi/shared/types'
+import { DATA_DIR } from '../../common/paths'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { z } from 'zod'
 import { getRegion, inRegion, readTileGz } from './tile-store'
@@ -18,10 +22,11 @@ const CACHE = 'no-cache'
 
 const layerSchema = z.enum(['roads', 'scenery'])
 
-/** 미리 만든 지도 타일. 파일이 이미 gzip이라 그대로 보낸다. 데이터가 없는 칸은 204 */
+/** 미리 만든 지도 타일. 파일이 이미 gzip이라 그대로 보낸다. 데이터가 없는 칸은 204.
+ * 풍경 타일은 kinds=1이면 건물 종류(아파트·상가 등)를 붙여 보낸다 (building-kinds 파일이 있을 때) */
 mapRouter.get('/tiles/:key/:layer', async (req, res) => {
   const layer = layerSchema.parse(req.params.layer)
-  const gz = await readTileGz(req.params.key, layer)
+  const gz = layer === 'scenery' && req.query.kinds === '1' ? await sceneryWithKinds(req.params.key) : await readTileGz(req.params.key, layer)
   if (!gz) {
     res.status(204).end()
     return
@@ -35,11 +40,40 @@ mapRouter.get('/tiles/:key/:layer', async (req, res) => {
   }
 })
 
+/** 건물 종류를 붙인 풍경 타일 (최근 것만 메모리에) */
+const kindCache = new Map<string, Buffer | null>()
+const KIND_CACHE_SIZE = 300
+
+async function sceneryWithKinds(key: string): Promise<Buffer | null> {
+  const hit = kindCache.get(key)
+  if (hit !== undefined) return hit
+  const gz = await readTileGz(key, 'scenery')
+  let out = gz
+  if (gz) {
+    const [row, col] = parseTileKey(key)
+    let kinds: Record<string, number> | null = null
+    try {
+      kinds = JSON.parse(gunzipSync(await readFile(path.join(DATA_DIR, 'building-kinds', String(row), `${col}.json.gz`))).toString('utf8')) as Record<string, number>
+    } catch {
+      kinds = null
+    }
+    if (kinds) {
+      const tile = JSON.parse(gunzipSync(gz).toString('utf8')) as SceneryTile
+      tile.kinds = tile.buildings.map(([, flat]) => kinds![`${flat[0]},${flat[1]}`] ?? 0)
+      out = gzipSync(JSON.stringify(tile))
+    }
+  }
+  kindCache.set(key, out)
+  if (kindCache.size > KIND_CACHE_SIZE) kindCache.delete(kindCache.keys().next().value!)
+  return out
+}
+
 /** 타일 한 칸의 땅 높이 격자. 처음이면 고도 데이터를 받아 만든다 */
 mapRouter.get('/terrain/:key', async (req, res) => {
   const [row, col] = parseTileKey(req.params.key)
   if (!(await inRegion(row, col))) throw new HttpError(404, '대한민국 밖은 지도를 보여 주지 않습니다')
-  const tile = await terrainTile(req.params.key)
+  // smooth=1: 고르게 다듬은 높이 (새 앱). 없으면 예전 그대로
+  const tile = await terrainTile(req.params.key, req.query.smooth === '1')
   res.set('Cache-Control', CACHE)
   res.json(tile)
 })

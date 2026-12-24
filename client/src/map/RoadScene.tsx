@@ -68,7 +68,7 @@ const TileMeshes = memo(function TileMeshes({ tile, detailed, rig }: { tile: Map
       {stage >= 2 && tile.waterways.length > 0 && <WaterwayLines waterways={tile.waterways} />}
       {stage >= 3 && detailed && tile.buildings.length > 0 && (
         <HideWhenFar rig={rig} maxDistance={BUILDINGS_MAX_CAMERA_DISTANCE_M}>
-          <BuildingMesh buildings={tile.buildings} tileKey={tile.key} />
+          <BuildingMesh buildings={tile.buildings} kinds={tile.kinds} tileKey={tile.key} />
         </HideWhenFar>
       )}
       {stage >= 4 && detailed && tile.roads && (

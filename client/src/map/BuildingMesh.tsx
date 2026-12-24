@@ -32,11 +32,102 @@ const TOWER_MAX_BANDS = 60
 const ANTENNA_MIN_M = 150
 const BEACON_MIN_M = 100
 
-// 밤에 켜지는 창문
-const FLOOR_M = 3
-const WINDOW_W = 1.4
-const WINDOW_H = 1.5
-const WINDOW_GAP_M = 5
+/**
+ * 건물 종류 (서버 building-kinds, scripts/build-barriers.ts와 같은 번호). 모르면(0) 높이·바닥 모양으로 짐작한다
+ */
+export const KIND = { unknown: 0, apartment: 1, shop: 2, office: 3, house: 4, public: 5, industrial: 6, religious: 7 } as const
+
+/** 종류별 벽·지붕 색 */
+const LOOKS: Record<number, { walls: string[]; roofs: string[] }> = {
+  [KIND.unknown]: { walls: PALETTE, roofs: PALETTE },
+  [KIND.apartment]: { walls: ['#f4f1ea', '#efe9dc', '#eceff1', '#f3ece4', '#ece6da'], roofs: ['#8fa3a6', '#9aa0a6', '#a39c90'] },
+  [KIND.shop]: { walls: ['#d9d4cc', '#c9c2b8', '#bfb3a3', '#d7cfc4', '#b9b6b0', '#cdbfae', '#a9a39a'], roofs: ['#a3a3a3', '#9a958c'] },
+  [KIND.office]: { walls: ['#7d93aa', '#8aa0b0', '#6f8799'], roofs: ['#b8c2cc'] },
+  [KIND.house]: { walls: ['#a8664b', '#b5785c', '#9c5a43', '#c49a7a', '#e8e2d6', '#d9cfc0'], roofs: ['#b5463a', '#3f6fa3', '#4a7d57', '#8b5a3c', '#6b6f75'] },
+  [KIND.public]: { walls: ['#efe6cf', '#e6dcc2', '#f1ece0'], roofs: ['#b9b1a1', '#a7a091'] },
+  [KIND.industrial]: { walls: ['#aab4bd', '#9fa9b0', '#c3c7c9', '#8fa1ad'], roofs: ['#cfd6dc', '#b9c3c9'] },
+  [KIND.religious]: { walls: ['#f3efe8', '#e9e2d6'], roofs: ['#9c4a3f', '#6b6f75'] },
+}
+
+/**
+ * 밤에 켜지는 창문 자리 (종류별, 벽 무늬 셰이더와 같은 값): 층 높이, 칸 너비, 창 아래·위 높이, 창 너비, 몇 층부터.
+ * null이면 창문 불빛 없음 (공장)
+ */
+interface WindowSpec {
+  floor: number
+  gap: number
+  y0: number
+  y1: number
+  width: (cw: number) => number
+  firstFloor: (height: number) => number
+}
+const WINDOWS: Record<number, WindowSpec | null> = {
+  [KIND.unknown]: { floor: 3, gap: 5, y0: 0.95, y1: 2.45, width: () => 1.4, firstFloor: () => 0 },
+  [KIND.apartment]: { floor: 2.8, gap: 3.6, y0: 1.05, y1: 2.55, width: (cw) => cw - 0.5, firstFloor: () => 1 },
+  [KIND.shop]: { floor: 3.3, gap: 4.5, y0: 1.1, y1: 2.9, width: (cw) => cw - 0.4, firstFloor: () => 1 },
+  [KIND.office]: { floor: 3.8, gap: 3, y0: 0.6, y1: 3.2, width: (cw) => cw - 0.1, firstFloor: () => 1 },
+  [KIND.house]: { floor: 2.8, gap: 3.2, y0: 1.0, y1: 2.2, width: () => 1.2, firstFloor: (h) => (h > 8.5 ? 1 : 0) },
+  [KIND.public]: { floor: 3.6, gap: 4, y0: 1.0, y1: 2.6, width: (cw) => cw - 0.8, firstFloor: () => 0 },
+  [KIND.industrial]: null,
+  [KIND.religious]: { floor: 3, gap: 5, y0: 0.95, y1: 2.45, width: () => 1.4, firstFloor: () => 0 },
+}
+
+function polygonArea(pts: Vector2[]) {
+  let a = 0
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) a += (pts[j].x + pts[i].x) * (pts[j].y - pts[i].y)
+  return Math.abs(a) / 2
+}
+
+/** 긴 쪽 / 짧은 쪽 (주축 방향으로 잰 길이 비) */
+function aspectOf(pts: Vector2[]) {
+  const c = centroid(pts)
+  let sxx = 0
+  let syy = 0
+  let sxy = 0
+  for (const p of pts) {
+    sxx += (p.x - c.x) ** 2
+    syy += (p.y - c.y) ** 2
+    sxy += (p.x - c.x) * (p.y - c.y)
+  }
+  const t = 0.5 * Math.atan2(2 * sxy, sxx - syy)
+  const ux = Math.cos(t)
+  const uy = Math.sin(t)
+  let a0 = Infinity
+  let a1 = -Infinity
+  let b0 = Infinity
+  let b1 = -Infinity
+  for (const p of pts) {
+    const a = (p.x - c.x) * ux + (p.y - c.y) * uy
+    const b = -(p.x - c.x) * uy + (p.y - c.y) * ux
+    a0 = Math.min(a0, a)
+    a1 = Math.max(a1, a)
+    b0 = Math.min(b0, b)
+    b1 = Math.max(b1, b)
+  }
+  const l = Math.max(a1 - a0, b1 - b0)
+  const w = Math.min(a1 - a0, b1 - b0)
+  return l / Math.max(1, w)
+}
+
+/**
+ * OSM에 종류가 없는 건물(building=yes): 높이·바닥 넓이·길쭉한 정도로 짐작한다.
+ * 한국 동네: 길쭉하고 높으면 판상형 아파트, 작고 높으면 탑상형 아파트, 넓고 높으면 오피스,
+ * 4~5층 작은 건물은 빌라, 큰길가 3~8층은 상가, 낮고 넓으면 공장·창고, 낮고 작으면 주택
+ */
+function guessKind(h: number, pts: Vector2[]): number {
+  const area = polygonArea(pts)
+  const aspect = aspectOf(pts)
+  if (h >= 50) return area < 1100 || aspect >= 1.8 ? KIND.apartment : KIND.office
+  if (h >= 24) return aspect >= 2.2 ? KIND.apartment : area > 1500 ? KIND.office : KIND.shop
+  if (h > 9) {
+    if (aspect >= 3 && h >= 15) return KIND.apartment
+    if (area < 450) return KIND.house
+    return area > 4000 && h <= 15 ? KIND.industrial : KIND.shop
+  }
+  if (area < 220) return KIND.house
+  if (area > 2500) return KIND.industrial
+  return KIND.shop
+}
 /** 켜져 있는 창문 비율 */
 const LIT_RATIO = 0.15
 /** 고층 건물은 한 층 전체가 켜진다. 켜진 층 비율 */
@@ -86,14 +177,17 @@ class GeometryBuilder {
   positions: number[] = []
   normals: number[] = []
   colors: number[] = []
-  /** 벽 무늬용 (벽 따라 m, 바닥에서 높이 m, 벽 길이 m). 무늬 없는 면은 0 (surfaceShaders.addFacade) */
+  /**
+   * 벽 무늬용 (벽 따라 m, 바닥에서 높이 m, 벽 길이 m, 종류 + 10 × 건물 높이). 무늬 없는 면은 0
+   * (surfaceShaders.addFacade)
+   */
   faces: number[] = []
 
-  push(x: number, y: number, z: number, nx: number, ny: number, nz: number, c: Color, fu = 0, fh = 0, flen = 0) {
+  push(x: number, y: number, z: number, nx: number, ny: number, nz: number, c: Color, fu = 0, fh = 0, flen = 0, fcode = 0) {
     this.positions.push(x, y, z)
     this.normals.push(nx, ny, nz)
     this.colors.push(c.r, c.g, c.b)
-    this.faces.push(fu, fh, flen)
+    this.faces.push(fu, fh, flen, fcode)
   }
 
   /** 외곽선을 중심 기준 scale배 한 지붕 */
@@ -108,7 +202,7 @@ class GeometryBuilder {
   }
 
   /** y0~y1 사이 벽 한 바퀴. 위아래 외곽선을 중심 기준 s0, s1배로 줄일 수 있다 (가늘어지는 탑) */
-  walls(pts: Vector2[], y0: number, y1: number, c: Color, center = centroid(pts), s0 = 1, s1 = 1, facadeBase?: number) {
+  walls(pts: Vector2[], y0: number, y1: number, c: Color, center = centroid(pts), s0 = 1, s1 = 1, facade?: { base: number; kind: number; height: number }) {
     const at = (p: Vector2, s: number) => [center.x + (p.x - center.x) * s, -(center.y + (p.y - center.y) * s)]
     for (let j = 0; j < pts.length; j++) {
       const a = pts[j]
@@ -123,16 +217,16 @@ class GeometryBuilder {
       const [ax1, az1] = at(a, s1)
       const [bx1, bz1] = at(b, s1)
       // 무늬: 벽마다 0부터 (밤 창문 불빛과 같은 자리)
-      const f = facadeBase !== undefined
-      const h0 = f ? y0 - facadeBase : 0
-      const h1 = f ? y1 - facadeBase : 0
-      const L = f ? len : 0
-      this.push(ax0, y0, az0, nx, 0, nz, c, 0, h0, L)
-      this.push(bx0, y0, bz0, nx, 0, nz, c, L, h0, L)
-      this.push(bx1, y1, bz1, nx, 0, nz, c, L, h1, L)
-      this.push(ax0, y0, az0, nx, 0, nz, c, 0, h0, L)
-      this.push(bx1, y1, bz1, nx, 0, nz, c, L, h1, L)
-      this.push(ax1, y1, az1, nx, 0, nz, c, 0, h1, L)
+      const h0 = facade ? y0 - facade.base : 0
+      const h1 = facade ? y1 - facade.base : 0
+      const L = facade ? len : 0
+      const code = facade ? facade.kind + 10 * Math.round(facade.height) : 0
+      this.push(ax0, y0, az0, nx, 0, nz, c, 0, h0, L, code)
+      this.push(bx0, y0, bz0, nx, 0, nz, c, L, h0, L, code)
+      this.push(bx1, y1, bz1, nx, 0, nz, c, L, h1, L, code)
+      this.push(ax0, y0, az0, nx, 0, nz, c, 0, h0, L, code)
+      this.push(bx1, y1, bz1, nx, 0, nz, c, L, h1, L, code)
+      this.push(ax1, y1, az1, nx, 0, nz, c, 0, h1, L, code)
     }
   }
 
@@ -142,13 +236,13 @@ class GeometryBuilder {
     geometry.setAttribute('position', new BufferAttribute(new Float32Array(this.positions), 3))
     geometry.setAttribute('normal', new BufferAttribute(new Float32Array(this.normals), 3))
     geometry.setAttribute('color', new BufferAttribute(new Float32Array(this.colors), 3))
-    geometry.setAttribute('aFace', new BufferAttribute(new Float32Array(this.faces), 3))
+    geometry.setAttribute('aFace', new BufferAttribute(new Float32Array(this.faces), 4))
     return geometry
   }
 }
 
-/** [높이, 외곽선, 번호, 바닥 해발] */
-type Low = [number, Vector2[], number, number]
+/** [높이, 외곽선, 번호, 바닥 해발, 종류] */
+type Low = [number, Vector2[], number, number, number]
 
 interface Tower {
   pts: Vector2[]
@@ -164,7 +258,7 @@ interface Tower {
 const taper = (style: Required<TowerStyle>, t: number) => 1 - (1 - style.topScale) * t ** 1.4
 
 /** 일반 건물과 고층 건물(랜드마크 포함)을 나눈다 */
-function classify(buildings: Array<[number, number[]]>, origin: LatLng | undefined, tileKey: string) {
+function classify(buildings: Array<[number, number[]]>, kinds: number[], origin: LatLng | undefined, tileKey: string) {
   const landmarks = origin ? LANDMARKS.map((l) => ({ ...l, at: project(l.latLng, origin) })) : []
   const low: Low[] = []
   const towers: Tower[] = []
@@ -176,7 +270,9 @@ function classify(buildings: Array<[number, number[]]>, origin: LatLng | undefin
     // 바닥은 외곽선 꼭짓점 중 가장 낮은 땅
     let base = Infinity
     for (const p of pts) base = Math.min(base, terrainHeightAt(p.x, p.y, tileKey))
-    if (!landmark && h < TOWER_MIN_M) return low.push([h, pts, i, base])
+    const kind = landmark ? KIND.office : kinds[i] || guessKind(h, pts)
+    // 유리 외벽: 랜드마크, 20m 넘는 오피스
+    if (!landmark && !(kind === KIND.office && h >= 20)) return low.push([h, pts, i, base, kind])
     const [glass, band] = TOWER_PALETTE[i % TOWER_PALETTE.length]
     const style = { glass, band, roof: '#e4e9f0', topScale: 1, spire: 0, ...landmark?.style }
     towers.push({ pts, center: centroid(pts), height: h, base, style, seed: i })
@@ -188,11 +284,30 @@ function classify(buildings: Array<[number, number[]]>, origin: LatLng | undefin
 function buildLow(low: Low[], out: GeometryBuilder) {
   const roof = new Color()
   const wall = new Color()
-  for (const [height, pts, i, base] of low) {
-    roof.set(PALETTE[i % PALETTE.length])
-    wall.copy(roof).multiplyScalar(WALL_SHADE)
-    out.roof(pts, base + height, roof)
-    out.walls(pts, base - SINK_M, base + height, wall, undefined, 1, 1, base)
+  for (const [height, pts, i, base, kind] of low) {
+    const look = LOOKS[kind] ?? LOOKS[KIND.unknown]
+    wall.set(look.walls[i % look.walls.length])
+    if (kind === KIND.unknown || kind === KIND.religious) wall.multiplyScalar(WALL_SHADE)
+    roof.set(look.roofs[i % look.roofs.length])
+    const top = base + height
+    const center = centroid(pts)
+    out.walls(pts, base - SINK_M, top, wall, center, 1, 1, { base, kind, height })
+    if (kind === KIND.house && height <= 9 && pts.length <= 8 && polygonArea(pts) < 260) {
+      // 단독주택: 처마가 조금 나온 모임지붕
+      out.walls(pts, top, top + 1.8, roof, center, 1.06, 0.04)
+      out.roof(pts, top, roof.clone().multiplyScalar(0.8), center, 1.06)
+      continue
+    }
+    out.roof(pts, top, roof, center)
+    if (kind === KIND.apartment && height >= 15) {
+      // 옥탑(계단실·물탱크): 지붕 가운데 작은 상자
+      const c = roof.clone().lerp(wall, 0.5)
+      out.walls(pts, top, top + 3.2, c, center, 0.28, 0.28)
+      out.roof(pts, top + 3.2, c, center, 0.28)
+    } else if (kind === KIND.shop || kind === KIND.public) {
+      // 옥상 난간
+      out.walls(pts, top, top + 0.9, wall, center, 1, 1)
+    }
   }
 }
 
@@ -260,27 +375,32 @@ function buildWindows(low: Low[], towers: Tower[]): BufferGeometry | null {
     for (let v = 0; v < 6; v++) colors.push(color.r, color.g, color.b)
   }
 
-  for (const [height, pts, i, base] of low) {
-    const floors = Math.floor(height / FLOOR_M)
+  for (const [height, pts, i, base, kind] of low) {
+    // 벽 무늬(surfaceShaders.addFacade)의 창문 자리와 같게
+    const w = WINDOWS[kind] ?? WINDOWS[KIND.unknown]
+    if (!w) continue
+    const floors = Math.floor(height / w.floor)
     for (let j = 0; j < pts.length && floors > 0; j++) {
       const a = pts[j]
       const b = pts[(j + 1) % pts.length]
       const len = Math.hypot(b.x - a.x, b.y - a.y)
-      const cols = Math.floor(len / WINDOW_GAP_M)
+      const cols = Math.floor(len / w.gap)
       if (cols < 1) continue
       const ux = (b.x - a.x) / len
       const uy = (b.y - a.y) / len
-      for (let f = 0; f < floors; f++) {
-        const y0 = base + f * FLOOR_M + (FLOOR_M - WINDOW_H) / 2 + 0.2
+      const cw = len / cols
+      const width = w.width(cw)
+      for (let f = w.firstFloor(height); f < floors; f++) {
+        const y0 = base + f * w.floor + w.y0
         for (let c = 0; c < cols; c++) {
           const r = hash(i, j, f, c)
           if (r > LIT_RATIO) continue
           if (count++ >= MAX_WINDOWS) return finish()
-          const mid = (c + 0.5) * (len / cols)
-          const s0 = mid - WINDOW_W / 2
-          const s1 = mid + WINDOW_W / 2
+          const mid = (c + 0.5) * cw
+          const s0 = mid - width / 2
+          const s1 = mid + width / 2
           const color = WINDOW_COLORS[Math.floor((r / LIT_RATIO) * WINDOW_COLORS.length) % WINDOW_COLORS.length]
-          quad(a.x + ux * s0, a.y + uy * s0, a.x + ux * s1, a.y + uy * s1, y0, y0 + WINDOW_H, ux, uy, color)
+          quad(a.x + ux * s0, a.y + uy * s0, a.x + ux * s1, a.y + uy * s1, y0, base + f * w.floor + w.y1, ux, uy, color)
         }
       }
     }
@@ -343,15 +463,15 @@ addFacade(BODY_MATERIAL)
  * 타일 하나의 건물을 합친다 (드로우콜을 줄이려고).
  * 일반 건물·고층 건물 몸체 / 밤 창문 / 항공등 세 덩어리.
  */
-export function BuildingMesh({ buildings, tileKey }: { buildings: Array<[number, number[]]>; tileKey: string }) {
+export function BuildingMesh({ buildings, kinds, tileKey }: { buildings: Array<[number, number[]]>; kinds: number[]; tileKey: string }) {
   const origin = useMapTiles((s) => s.origin)
   const { body, windows, beacons } = useMemo(() => {
-    const { low, towers } = classify(buildings, origin, tileKey)
+    const { low, towers } = classify(buildings, kinds, origin, tileKey)
     const out = new GeometryBuilder()
     buildLow(low, out)
     const beaconPoints = buildTowers(towers, out)
     return { body: out.build(), windows: buildWindows(low, towers), beacons: buildBeacons(beaconPoints) }
-  }, [buildings, origin, tileKey])
+  }, [buildings, kinds, origin, tileKey])
   useEffect(
     () => () => {
       body?.dispose()

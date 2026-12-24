@@ -47,6 +47,11 @@ export interface SceneryTile {
   sea?: number[][][] | 1
   /** 모래사장 (natural=beach): water와 같은 형식 [id, [바깥 고리, ...구멍]] */
   beaches?: Array<[number, number[][]]>
+  /**
+   * buildings와 같은 차례의 건물 종류 (우동디 서버가 kinds=1일 때 붙인다): 0 모름, 1 아파트, 2 상가, 3 오피스,
+   * 4 주택·빌라, 5 학교·관공서, 6 공장·창고, 7 종교
+   */
+  kinds?: number[]
 }
 
 /** 타일 한 칸의 땅 높이. 남쪽 줄부터 줄마다 서→동, n×n 점 (가장자리는 이웃 타일과 같은 값) */

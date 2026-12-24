@@ -50,24 +50,69 @@ export function ShooterHud() {
   return <Playing />
 }
 
-function Playing() {
-  const snap = useShooter((s) => s.snap)
-  const offers = useShooter((s) => s.offers)
-  const viewMode = useShooter((s) => s.viewMode)
-  const paused = useShooter((s) => s.paused)
-  const bossAt = useShooter((s) => s.bossAt)
-  const { move, look, toggleView, setPaused } = useShooter.getState()
-  const [joy, setJoy] = useState<{ ox: number; oy: number; x: number; y: number } | null>(null)
-  // 미니맵·화살표·맞은 방향은 10번/초 다시 그린다
+/** 일정 간격으로 다시 그리게 하는 훅 (그 컴포넌트만) */
+function useTick(ms: number) {
   const [, setTick] = useState(0)
   useEffect(() => {
-    const t = setInterval(() => setTick((n) => n + 1), 100)
+    const t = setInterval(() => setTick((n) => n + 1), ms)
     return () => clearInterval(t)
-  }, [])
+  }, [ms])
+}
 
-  const common = { runOnJS: true, disableReanimated: true } as const
-  const joyPan = usePanGesture({
-    ...common,
+/**
+ * 판 화면. 버벅이지 않게 자주 바뀌는 것(조이스틱 손잡이, 미니맵, 화살표, 체력)은 각자 따로 다시 그린다
+ * (3D도 같은 자바스크립트 스레드에서 돌아서, 화면 전체를 자주 다시 그리면 3D가 끊긴다)
+ */
+function Playing() {
+  const over = useShooter((s) => s.snap?.over ?? false)
+  const offers = useShooter((s) => s.offers)
+  const paused = useShooter((s) => s.paused)
+  const { look, setPaused } = useShooter.getState()
+
+  const lookPan = usePanGesture({
+    runOnJS: true,
+    disableReanimated: true,
+    maxPointers: 1,
+    minDistance: 0,
+    onUpdate: (e) => look(e.changeX, e.changeY),
+  })
+
+  return (
+    <View style={StyleSheet.absoluteFill}>
+      {/* 터치 영역 (맨 아래): 왼쪽 조이스틱, 오른쪽 둘러보기 */}
+      <View style={styles.touchRow}>
+        <JoystickArea />
+        <GestureDetector gesture={lookPan}>
+          <View style={styles.half} />
+        </GestureDetector>
+      </View>
+
+      <Crosshair />
+      <TopBar />
+      <Minimap />
+      <Slope />
+      <BossBanner />
+
+      <View style={styles.side}>
+        <Pressable style={styles.round} onPress={() => setPaused(true)}>
+          <Text style={styles.roundText}>멈춤</Text>
+        </Pressable>
+      </View>
+
+      {offers && <CardPick offers={offers} />}
+      {paused && !offers && !over && <PauseMenu />}
+      {over && <Result />}
+    </View>
+  )
+}
+
+/** 왼쪽 반: 누른 곳이 가운데인 조이스틱. 손잡이 움직임은 이 컴포넌트만 다시 그린다 */
+function JoystickArea() {
+  const move = useShooter((s) => s.move)
+  const [joy, setJoy] = useState<{ ox: number; oy: number; x: number; y: number } | null>(null)
+  const pan = usePanGesture({
+    runOnJS: true,
+    disableReanimated: true,
     maxPointers: 1,
     minDistance: 0,
     onBegin: (e) => setJoy({ ox: e.x, oy: e.y, x: 0, y: 0 }),
@@ -77,8 +122,7 @@ function Playing() {
       const l = Math.sqrt(dx * dx + dy * dy)
       const k = l > JOY_MAX ? JOY_MAX / l : 1
       setJoy((j) => (j ? { ...j, x: dx * k, y: dy * k } : j))
-      const amount = Math.min(1, l / JOY_MAX)
-      if (amount < 0.15) move(0, 0)
+      if (l / JOY_MAX < 0.15) move(0, 0)
       else move((dx * k) / JOY_MAX, (dy * k) / JOY_MAX)
     },
     onFinalize: () => {
@@ -86,62 +130,36 @@ function Playing() {
       move(0, 0)
     },
   })
-  const lookPan = usePanGesture({
-    ...common,
-    maxPointers: 1,
-    minDistance: 0,
-    onUpdate: (e) => look(e.changeX, e.changeY),
-  })
-
-  if (!snap) return null
-  const bossNew = bossAt > 0 && Date.now() - bossAt < 3000
-
   return (
-    <View style={StyleSheet.absoluteFill}>
-      {/* 터치 영역 (맨 아래) */}
-      <View style={styles.touchRow}>
-        <GestureDetector gesture={joyPan}>
-          <View style={styles.half} />
-        </GestureDetector>
-        <GestureDetector gesture={lookPan}>
-          <View style={styles.half} />
-        </GestureDetector>
+    <GestureDetector gesture={pan}>
+      <View style={styles.half}>
+        {joy ? (
+          <View pointerEvents="none" style={[styles.joyBase, { left: joy.ox - JOY_MAX, top: joy.oy - JOY_MAX }]}>
+            <View style={[styles.joyKnob, { transform: [{ translateX: joy.x }, { translateY: joy.y }] }]} />
+          </View>
+        ) : (
+          <Text pointerEvents="none" style={styles.joyHint}>
+            여기를 눌러 걷기
+          </Text>
+        )}
       </View>
+    </GestureDetector>
+  )
+}
 
-      {/* 조이스틱 */}
-      {joy ? (
-        <View pointerEvents="none" style={[styles.joyBase, { left: joy.ox - JOY_MAX, top: joy.oy - JOY_MAX }]}>
-          <View style={[styles.joyKnob, { transform: [{ translateX: joy.x }, { translateY: joy.y }] }]} />
-        </View>
-      ) : (
-        <Text pointerEvents="none" style={styles.joyHint}>
-          왼쪽을 눌러 걷기 · 오른쪽을 끌어 돌아보기
-        </Text>
-      )}
-
-      <Crosshair />
-      <TopBar />
-      <Minimap />
-      <Slope slope={snap.slope} />
-      {bossNew && (
-        <View pointerEvents="none" style={styles.bossBanner}>
-          <Text style={styles.bossBannerText}>보스가 나타났다!</Text>
-        </View>
-      )}
-
-      {/* 오른쪽 버튼 */}
-      <View style={styles.side}>
-        <Pressable style={styles.round} onPress={toggleView}>
-          <Text style={styles.roundText}>{viewMode === 'third' ? '1인칭' : '3인칭'}</Text>
-        </Pressable>
-        <Pressable style={styles.round} onPress={() => setPaused(true)}>
-          <Text style={styles.roundText}>멈춤</Text>
-        </Pressable>
-      </View>
-
-      {offers && <CardPick offers={offers} />}
-      {paused && !offers && !snap.over && <PauseMenu />}
-      {snap.over && <Result />}
+function BossBanner() {
+  const bossAt = useShooter((s) => s.bossAt)
+  const [show, setShow] = useState(false)
+  useEffect(() => {
+    if (bossAt <= 0) return
+    setShow(true)
+    const t = setTimeout(() => setShow(false), 3000)
+    return () => clearTimeout(t)
+  }, [bossAt])
+  if (!show) return null
+  return (
+    <View pointerEvents="none" style={styles.bossBanner}>
+      <Text style={styles.bossBannerText}>보스가 나타났다!</Text>
     </View>
   )
 }
@@ -186,6 +204,7 @@ function TopBar() {
 
 /** 화면 가운데: 조준점, 맞은 방향, 화면 밖 적 화살표 */
 function Crosshair() {
+  useTick(100)
   const g = useShooter.getState().game
   const [size, setSize] = useState({ w: 0, h: 0 })
   if (!g) return null
@@ -251,56 +270,68 @@ function Crosshair() {
   )
 }
 
-/** 내가 보는 쪽이 위인 미니맵: 건물(회색), 몬스터(빨강), 보스(보라), 나(가운데 파란 삼각형) */
+/** 미니맵 그림 크기 (돌려도 모서리가 비지 않게 미니맵보다 크게) */
+const MINI_D = Math.ceil(MINI * 1.5)
+/** 건물 그림을 다시 만드는 거리 (m) */
+const MINI_REDRAW_M = 12
+
+/**
+ * 내가 보는 쪽이 위인 미니맵: 건물(회색), 담(노랑), 몬스터(빨강), 보스(보라), 나(가운데 파란 삼각형).
+ * 건물·담은 북쪽이 위인 그림을 한 번 만들어 두고(12m 걸을 때마다 새로) 통째로 돌리기만 한다
+ */
 function Minimap() {
+  useTick(200)
   const g = useShooter.getState().game
+  const barriers = useShooter((s) => s.barriers)
+  const cache = useRef<{ g: unknown; ax: number; ay: number; d: string; fences: string } | null>(null)
   const walls = useMemo(() => {
     if (!g) return []
     return g.world.walls.map((w) => ({ ring: w.ring, cx: (w.minX + w.maxX) / 2, cy: (w.minY + w.maxY) / 2, r: Math.max(w.maxX - w.minX, w.maxY - w.minY) }))
   }, [g])
   if (!g) return null
   const p = g.player
-  const c = Math.cos(view.yaw)
-  const s = Math.sin(view.yaw)
   const k = MINI / 2 / MINI_RANGE
-  // 지도 좌표 → 미니맵 (바라보는 쪽이 위)
-  const toMini = (x: number, y: number): [number, number] => {
-    const dx = x - p.x
-    const dy = y - p.y
-    const rx = dx * c + dy * s
-    const fy = -dx * s + dy * c
-    return [MINI / 2 + rx * k, MINI / 2 - fy * k]
-  }
-  const shapes: string[] = []
-  for (const w of walls) {
-    if (Math.abs(w.cx - p.x) > MINI_RANGE + w.r || Math.abs(w.cy - p.y) > MINI_RANGE + w.r) continue
+  const range = MINI_D / 2 / k + MINI_REDRAW_M
+  let c = cache.current
+  if (!c || c.g !== g || Math.hypot(c.ax - p.x, c.ay - p.y) > MINI_REDRAW_M) {
+    const ax = p.x
+    const ay = p.y
+    const at = (x: number, y: number) => `${(MINI_D / 2 + (x - ax) * k).toFixed(1)} ${(MINI_D / 2 - (y - ay) * k).toFixed(1)}`
     let d = ''
-    for (let i = 0; i < w.ring.length; i += 2) {
-      const [x, y] = toMini(w.ring[i], w.ring[i + 1])
-      d += `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`
+    for (const w of walls) {
+      if (Math.abs(w.cx - ax) > range + w.r || Math.abs(w.cy - ay) > range + w.r) continue
+      for (let i = 0; i < w.ring.length; i += 2) d += (i === 0 ? 'M' : 'L') + at(w.ring[i], w.ring[i + 1])
+      d += 'Z'
     }
-    shapes.push(d + 'Z')
-    if (shapes.length > 160) break
+    let fences = ''
+    for (const b of barriers) {
+      if (Math.abs(b.ax - ax) > range || Math.abs(b.ay - ay) > range) continue
+      fences += 'M' + at(b.ax, b.ay) + 'L' + at(b.bx, b.by)
+    }
+    c = cache.current = { g, ax, ay, d, fences }
   }
-  // 담·울타리 (노란 선)
-  let fences = ''
-  for (const b of useShooter.getState().barriers) {
-    if (Math.abs(b.ax - p.x) > MINI_RANGE + 10 || Math.abs(b.ay - p.y) > MINI_RANGE + 10) continue
-    const [x0, y0] = toMini(b.ax, b.ay)
-    const [x1, y1] = toMini(b.bx, b.by)
-    fences += `M${x0.toFixed(1)} ${y0.toFixed(1)}L${x1.toFixed(1)} ${y1.toFixed(1)}`
+  const ox = (c.ax - p.x) * k
+  const oy = -(c.ay - p.y) * k
+  const dots: React.ReactNode[] = []
+  for (const m of g.mons) {
+    const x = MINI_D / 2 + (m.x - p.x) * k
+    const y = MINI_D / 2 - (m.y - p.y) * k
+    if (Math.abs(x - MINI_D / 2) > MINI_D / 2 || Math.abs(y - MINI_D / 2) > MINI_D / 2) continue
+    dots.push(<Circle key={m.id} cx={x} cy={y} r={m.type === 'boss' ? 5 : m.type === 'tank' ? 3 : 2} fill={m.type === 'boss' ? '#c084fc' : '#ef4444'} />)
   }
+  const shift = (MINI - MINI_D) / 2
   return (
     <View pointerEvents="none" style={styles.mini}>
-      <Svg width={MINI} height={MINI}>
-        <Rect x={0} y={0} width={MINI} height={MINI} fill="rgba(15,23,42,0.55)" />
-        <Path d={shapes.join('')} fill="#94a3b8" />
-        <Path d={fences} stroke="#fbbf24" strokeWidth={1.4} fill="none" />
-        {g.mons.map((m) => {
-          const [x, y] = toMini(m.x, m.y)
-          if (x < -4 || y < -4 || x > MINI + 4 || y > MINI + 4) return null
-          return <Circle key={m.id} cx={x} cy={y} r={m.type === 'boss' ? 5 : m.type === 'tank' ? 3 : 2} fill={m.type === 'boss' ? '#c084fc' : '#ef4444'} />
-        })}
+      <View style={{ position: 'absolute', left: shift, top: shift, width: MINI_D, height: MINI_D, transform: [{ rotate: `${view.yaw}rad` }] }}>
+        <Svg width={MINI_D} height={MINI_D}>
+          <G transform={`translate(${ox.toFixed(1)} ${oy.toFixed(1)})`}>
+            <Path d={c.d} fill="#94a3b8" />
+            <Path d={c.fences} stroke="#fbbf24" strokeWidth={1.4} fill="none" />
+          </G>
+          {dots}
+        </Svg>
+      </View>
+      <Svg width={MINI} height={MINI} style={StyleSheet.absoluteFill}>
         <Polygon points={`${MINI / 2},${MINI / 2 - 7} ${MINI / 2 + 5},${MINI / 2 + 5} ${MINI / 2 - 5},${MINI / 2 + 5}`} fill="#38bdf8" stroke="#fff" strokeWidth={1} />
       </Svg>
       <Text style={styles.miniNorth}>{northLabel(view.yaw)}</Text>
@@ -316,7 +347,8 @@ function northLabel(yaw: number) {
 }
 
 /** 걷는 쪽 비탈 (오르막이면 느리고 내리막이면 빠르다) */
-function Slope({ slope }: { slope: number }) {
+function Slope() {
+  const slope = useShooter((s) => s.snap?.slope ?? 0)
   if (Math.abs(slope) < 0.04) return null
   const up = slope > 0
   return (
@@ -444,7 +476,7 @@ const styles = StyleSheet.create({
   bossLabel: { fontFamily: FONT.button, fontSize: 14, color: '#e9d5ff', ...shadow },
   bossBanner: { position: 'absolute', top: '30%', left: 0, right: 0, alignItems: 'center' },
   bossBannerText: { fontFamily: FONT.button, fontSize: 30, color: '#c084fc', ...shadow },
-  mini: { position: 'absolute', top: 8, right: 10, width: MINI, borderRadius: 12, overflow: 'hidden', borderWidth: 2, borderColor: 'rgba(255,255,255,0.7)' },
+  mini: { height: MINI, position: 'absolute', top: 8, right: 10, width: MINI, borderRadius: 12, overflow: 'hidden', borderWidth: 2, borderColor: 'rgba(255,255,255,0.7)' },
   miniNorth: { position: 'absolute', bottom: 2, left: 0, right: 0, textAlign: 'center', fontFamily: FONT.body, fontSize: 10, color: '#fff', ...shadow },
   slope: { position: 'absolute', bottom: 70, alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 5, borderRadius: 14 },
   slopeText: { fontFamily: FONT.button, fontSize: 15, color: '#fff' },

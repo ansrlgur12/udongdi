@@ -105,12 +105,10 @@ const ShooterActors = memo(function ShooterActors() {
     const g = st.game
     if (!g) return
     const time = clock.elapsedTime
-    const first = st.viewMode === 'first'
     const p = g.player
 
     // 주인공 (1인칭이면 숨긴다)
-    if (first) meshes.hero.count = 0
-    else {
+    {
       const bob = p.moving ? Math.abs(Math.sin(time * 11)) * 0.06 : 0
       writeAt(meshes.hero, 0, p.x, p.y, heightAt(p.x, p.y) + bob, -Math.sin(p.yaw), Math.cos(p.yaw), 1)
       meshes.hero.count = 1
@@ -309,11 +307,7 @@ const ShooterCamera = memo(function ShooterCamera({ rig }: { rig: CameraRig }) {
     let cx: number
     let cy: number
     let cz: number
-    if (st.viewMode === 'first') {
-      cx = p.x
-      cy = p.y
-      cz = ground + 1.6
-    } else {
+    {
       // 어깨 뒤: 뒤 4.6m, 오른쪽 0.8m, 위 2.3m. 벽이 가로막으면 캐릭터 쪽으로 당긴다
       const back = 4.6
       const pivotX = p.x + rx * 0.4
@@ -332,14 +326,14 @@ const ShooterCamera = memo(function ShooterCamera({ rig }: { rig: CameraRig }) {
       cz = ground + 1.9 + 0.5 * (reach / back) - sinP * reach
       cz = Math.max(cz, heightAt(cx, cy) + 0.5)
     }
-    const k = st.viewMode === 'first' || tmp.first ? 1 : 1 - Math.exp(-delta * 16)
+    const k = tmp.first ? 1 : 1 - Math.exp(-delta * 16)
     tmp.first = false
     tmp.pos.set(tmp.pos.x + (cx - tmp.pos.x) * k, tmp.pos.y + (cz - tmp.pos.y) * k, tmp.pos.z + (-cy - tmp.pos.z) * k)
     camera.position.copy(tmp.pos)
     // 바라보는 곳: 캐릭터 앞 30m, 위아래는 pitch
     const ahead = 30
     tmp.look.set(camera.position.x + fx * ahead * cosP, camera.position.y + sinP * ahead, camera.position.z - fy * ahead * cosP)
-    if (st.viewMode === 'third') tmp.look.y += 0.6
+    tmp.look.y += 0.6
     camera.lookAt(tmp.look)
 
     // 지도 타일은 캐릭터 둘레로 받는다 (지도 카메라 대신)

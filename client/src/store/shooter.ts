@@ -12,8 +12,6 @@ import { addBarriers, type BarrierPiece } from '../shooter/barriers'
  * 3D(ShooterLayer)는 매 프레임 frame()을 부르고, 화면(ShooterHud)은 snap을 읽는다.
  */
 
-export type ShooterView = 'third' | 'first'
-
 export interface ShooterSnap {
   hp: number
   maxHp: number
@@ -62,7 +60,6 @@ interface ShooterStore {
   barriers: BarrierPiece[]
   game: ShooterGame | null
   snap: ShooterSnap | null
-  viewMode: ShooterView
   /** 레벨업 카드 (고를 때까지 멈춘다) */
   offers: Offer[] | null
   paused: boolean
@@ -75,7 +72,6 @@ interface ShooterStore {
   move: (jx: number, jy: number) => void
   /** 시점 끌기 (px) */
   look: (dx: number, dy: number) => void
-  toggleView: () => void
   setPaused: (paused: boolean) => void
   choose: (o: Offer) => void
   /** 매 프레임 (3D에서) */
@@ -84,6 +80,8 @@ interface ShooterStore {
 
 let acc = 0
 let snapAcc = 0
+/** 걷는 쪽 비탈을 부드럽게 (한 칸 튀는 값에 표시가 깜빡이지 않게) */
+let slopeEma = 0
 let lastCenter: LatLng | null = null
 let joy = { x: 0, y: 0 }
 
@@ -103,6 +101,23 @@ function snapshot(g: ShooterGame): ShooterSnap {
   }
 }
 
+function sameSnap(a: ShooterSnap | null, b: ShooterSnap) {
+  if (!a) return false
+  return (
+    a.hp === b.hp &&
+    a.maxHp === b.maxHp &&
+    a.xp === b.xp &&
+    a.need === b.need &&
+    a.level === b.level &&
+    a.seconds === b.seconds &&
+    a.kills === b.kills &&
+    a.slope === b.slope &&
+    a.over === b.over &&
+    a.boss?.hp === b.boss?.hp &&
+    !!a.boss === !!b.boss
+  )
+}
+
 /** 각을 -π~π로 */
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 
@@ -112,7 +127,6 @@ export const useShooter = create<ShooterStore>((set, get) => ({
   barriers: [],
   game: null,
   snap: null,
-  viewMode: 'third',
   offers: null,
   paused: false,
   bossAt: -1,
@@ -157,13 +171,11 @@ export const useShooter = create<ShooterStore>((set, get) => ({
   },
 
   look(dx, dy) {
-    const first = get().viewMode === 'first'
     view.yaw = wrap(view.yaw - dx * 0.006)
-    view.pitch = Math.max(first ? -0.6 : -0.45, Math.min(first ? 0.6 : 0.35, view.pitch - dy * 0.004))
+    view.pitch = Math.max(-0.45, Math.min(0.35, view.pitch - dy * 0.004))
     view.lookAt = Date.now()
   },
 
-  toggleView: () => set({ viewMode: get().viewMode === 'third' ? 'first' : 'third' }),
   setPaused: (paused) => set({ paused }),
 
   choose(o) {
@@ -213,10 +225,14 @@ export const useShooter = create<ShooterStore>((set, get) => ({
       set({ offers: drawOffers(g), snap: snapshot(g) })
       return
     }
+    // 화면 값은 바뀌었을 때만 넘긴다 (화면을 덜 다시 그리게)
+    slopeEma += (g.player.slope - slopeEma) * Math.min(1, delta * 4)
     snapAcc += delta
     if (snapAcc >= 0.1 || g.over) {
       snapAcc = 0
-      set({ snap: snapshot(g) })
+      const next = snapshot(g)
+      next.slope = Math.round(slopeEma * 50) / 50
+      if (!sameSnap(get().snap, next)) set({ snap: next })
     }
   },
 }))
@@ -224,6 +240,7 @@ export const useShooter = create<ShooterStore>((set, get) => ({
 function reset(g: ShooterGame) {
   acc = 0
   snapAcc = 0
+  slopeEma = 0
   joy = { x: 0, y: 0 }
   view.yaw = 0
   view.pitch = -0.08

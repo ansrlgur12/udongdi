@@ -18,6 +18,8 @@ export interface MapTile {
   roads: { positions: Map<NodeId, Vec2>; segments: Array<[NodeId, NodeId, string]> } | null
   /** [높이(m), 외곽선] */
   buildings: Array<[number, number[]]>
+  /** buildings와 같은 차례의 건물 종류 (서버가 몰라서 없으면 빈 배열, 0 = 모름) */
+  kinds: number[]
   /** [물 id, [바깥 고리, ...구멍]] — 여러 타일에 같은 물이 있을 수 있다 */
   water: Array<[number, number[][]]>
   /** 모래사장 [id, 고리들] 로컬 좌표 */
@@ -112,6 +114,7 @@ async function loadTile(key: string, origin: LatLng, lite: boolean): Promise<Map
     lite,
     roads: roadPart,
     buildings: lite ? [] : (scenery?.buildings.map(([h, flat]) => [h, local(flat)]) ?? []),
+    kinds: lite ? [] : (scenery?.kinds ?? []),
     water,
     beaches,
     waterways: scenery?.waterways.map(([w, flat]) => [w, local(flat)]) ?? [],

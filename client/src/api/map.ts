@@ -9,7 +9,7 @@ const TILE_URL_VERSION = 2
 
 /** 데이터가 없는 칸(바다·산 등)은 null */
 async function getTile<T>(key: string, layer: 'roads' | 'scenery'): Promise<T | null> {
-  const res = await fetch(`${API_BASE_URL}/map/tiles/${key}/${layer}?v=${TILE_URL_VERSION}`)
+  const res = await fetch(`${API_BASE_URL}/map/tiles/${key}/${layer}?v=${TILE_URL_VERSION}${layer === 'scenery' ? '&kinds=1' : ''}`)
   if (res.status === 204) return null
   if (!res.ok) throw new Error(`타일 ${key} ${layer}: HTTP ${res.status}`)
   return (await res.json()) as T
@@ -20,7 +20,7 @@ export const fetchSceneryTile = (key: string) => getTile<SceneryTile>(key, 'scen
 
 /** 타일 한 칸의 땅 높이 격자 */
 export async function fetchTerrainTile(key: string): Promise<TerrainTile> {
-  const res = await fetch(`${API_BASE_URL}/map/terrain/${key}?v=${TILE_URL_VERSION}`)
+  const res = await fetch(`${API_BASE_URL}/map/terrain/${key}?v=${TILE_URL_VERSION}&smooth=1`)
   if (!res.ok) throw new Error(`타일 ${key} 지형: HTTP ${res.status}`)
   return (await res.json()) as TerrainTile
 }

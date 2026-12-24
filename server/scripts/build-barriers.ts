@@ -6,6 +6,8 @@
  *   npm run osm:barriers -w server -- <원본 경로>
  *
  * 결과: data/barriers/<행>/<열>.json.gz = Array<[높이(m), 선 [x, y, ...]]> (좌표는 지도 타일과 같은 타일 안 정수 좌표)
+ *       data/building-kinds/<행>/<열>.json.gz = { "첫 점 x,y": 종류 번호 } — 건물 종류(아파트·상가·오피스 등).
+ *       지도 타일의 건물과 첫 점 좌표로 짝짓는다 (scripts/build-tiles.ts와 같은 칸·같은 반올림)
  * 지도 타일 폴더(직좌우와 같이 쓰는 MAP_DATA_DIR)는 건드리지 않고 우동디 data에만 쓴다.
  * 원본은 node → way 순서이고 노드 id가 오름차순이라는 점을 이용해 두 번 읽는다 (way → node). 몇 분 걸린다.
  */
@@ -22,6 +24,26 @@ const PBF =
   path.join(DATA_DIR, 'south-korea-latest.osm.pbf')
 const OUT = path.join(DATA_DIR, 'barriers')
 const TMP = OUT + '.tmp'
+const KINDS_OUT = path.join(DATA_DIR, 'building-kinds')
+const KINDS_TMP = KINDS_OUT + '.tmp'
+
+/**
+ * 건물 종류 번호 (앱 BuildingMesh와 같게): 1 아파트, 2 상가, 3 오피스, 4 주택·빌라, 5 학교·관공서, 6 공장·창고, 7 종교.
+ * 0(모름, building=yes)은 앱이 높이·바닥 모양으로 짐작한다
+ */
+export function buildingKind(tags: Record<string, string>): number {
+  const b = tags.building
+  if (['apartments', 'residential', 'dormitory'].includes(b)) return 1
+  if (['commercial', 'retail', 'supermarket', 'mall', 'shop', 'hotel', 'kiosk'].includes(b)) return 2
+  if (['office'].includes(b)) return 3
+  if (['house', 'detached', 'semidetached_house', 'terrace', 'bungalow', 'farm', 'villa'].includes(b)) return 4
+  if (['school', 'university', 'college', 'kindergarten', 'public', 'government', 'hospital', 'civic', 'townhall', 'train_station', 'transportation'].includes(b)) return 5
+  if (['industrial', 'warehouse', 'factory', 'manufacture', 'garage', 'garages', 'hangar'].includes(b)) return 6
+  if (['church', 'temple', 'religious', 'chapel', 'cathedral', 'mosque', 'shrine'].includes(b)) return 7
+  if (tags.office) return 3
+  if (tags.shop) return 2
+  return 0
+}
 
 /** 높이 태그가 없을 때 종류별 기본 높이 (m) */
 export const BARRIER_HEIGHT: Record<string, number> = {
@@ -53,20 +75,28 @@ log(`원본: ${PBF}`)
 
 // 1) way: 담·울타리
 const ways: Array<{ h: number; refs: number[] }> = []
-for await (const it of stream({ node: false, way: ['barrier', 'height', 'tunnel'], relation: false })) {
+/** 종류를 아는 건물 (첫 점·무게중심 계산용 노드 참조) */
+const kindWays: Array<{ kind: number; refs: number[] }> = []
+for await (const it of stream({ node: false, way: ['barrier', 'height', 'tunnel', 'building', 'office', 'shop'], relation: false })) {
   if (it.type === 'relation') break
   if (it.type !== 'way') continue
+  const bt = it.tags?.building
+  if (bt && bt !== 'no' && it.refs.length >= 4 && it.refs[0] === it.refs[it.refs.length - 1]) {
+    const k = buildingKind(it.tags ?? {})
+    if (k > 0) kindWays.push({ kind: k, refs: it.refs })
+  }
   const kind = it.tags?.barrier
   if (!kind || !(kind in BARRIER_HEIGHT) || it.refs.length < 2) continue
   const tagged = Number.parseFloat(it.tags?.height ?? '')
   const h = tagged > 0 ? Math.min(6, Math.max(0.8, tagged)) : BARRIER_HEIGHT[kind]
   ways.push({ h, refs: it.refs })
 }
-log(`담·울타리 way ${ways.length}개`)
+log(`담·울타리 way ${ways.length}개, 종류를 아는 건물 ${kindWays.length}개`)
 
 const needIds = (() => {
   const all: number[] = []
   for (const w of ways) for (const r of w.refs) all.push(r)
+  for (const w of kindWays) for (const r of w.refs) all.push(r)
   const sorted = Float64Array.from(all).sort()
   let n = 0
   for (let i = 0; i < sorted.length; i++) if (i === 0 || sorted[i] !== sorted[i - 1]) sorted[n++] = sorted[i]
@@ -133,6 +163,40 @@ for (const w of ways) {
 }
 log(`칸 ${tiles.size}개, 조각 ${pieces}개`)
 
+// 건물 종류: build-tiles와 같이 무게중심 칸에, 첫 점을 그 칸 안 좌표로
+const kindTiles = new Map<string, { row: number; col: number; map: Record<string, number> }>()
+for (const w of kindWays) {
+  let sx = 0
+  let sy = 0
+  let ok = true
+  const n = w.refs.length - 1
+  for (let i = 0; i < n; i++) {
+    const k = indexOf(w.refs[i])
+    if (k < 0 || latE7[k] === MISSING) {
+      ok = false
+      break
+    }
+    sx += lngE7[k]
+    sy += latE7[k]
+  }
+  if (!ok) continue
+  const row = Math.floor(sy / n / E7_PER_TILE)
+  const col = Math.floor(sx / n / E7_PER_TILE)
+  const first: number[] = []
+  local(first, row, col, indexOf(w.refs[0]))
+  const key = `${row}_${col}`
+  let t = kindTiles.get(key)
+  if (!t) kindTiles.set(key, (t = { row, col, map: {} }))
+  t.map[`${first[0]},${first[1]}`] = w.kind
+}
+await rm(KINDS_TMP, { recursive: true, force: true })
+for (const t of kindTiles.values()) {
+  const dir = path.join(KINDS_TMP, String(t.row))
+  await mkdir(dir, { recursive: true })
+  await writeFile(path.join(dir, `${t.col}.json.gz`), gzipSync(JSON.stringify(t.map)))
+}
+log(`건물 종류 칸 ${kindTiles.size}개`)
+
 await rm(TMP, { recursive: true, force: true })
 let bytes = 0
 for (const t of tiles.values()) {
@@ -145,4 +209,6 @@ for (const t of tiles.values()) {
 await rm(OUT, { recursive: true, force: true })
 const { rename } = await import('node:fs/promises')
 await rename(TMP, OUT)
+await rm(KINDS_OUT, { recursive: true, force: true })
+await rename(KINDS_TMP, KINDS_OUT)
 log(`완료: ${(bytes / 1e6).toFixed(1)}MB → ${OUT}`)
