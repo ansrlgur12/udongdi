@@ -95,3 +95,27 @@ if (vFace.z > 0.5) {
   }
   material.needsUpdate = true
 }
+
+/** 계단 디딤판: 정점 속성 aAlong(구간을 따라 m)로 0.35m마다 어두운 턱 줄. 멀면 흐려진다 */
+export function addTreads(material: Material) {
+  material.customProgramCacheKey = () => 'treads'
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aAlong;\nvarying float vAlong;\nvarying float vTreadDist;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAlong = aAlong;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvTreadDist = -mvPosition.z;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vAlong;\nvarying float vTreadDist;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+{
+  float f = fract(vAlong / 0.35);
+  float edge = smoothstep(0.0, 0.12, f) * (1.0 - smoothstep(0.82, 1.0, f));
+  float fade = 1.0 - smoothstep(60.0, 200.0, vTreadDist);
+  diffuseColor.rgb *= mix(1.0, mix(0.55, 1.05, edge), fade);
+}`,
+      )
+  }
+  material.needsUpdate = true
+}

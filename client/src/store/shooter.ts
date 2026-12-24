@@ -5,6 +5,7 @@ import { fetchDefenseMap } from '../api/map'
 import { heightAt } from '../map/terrain'
 import { createShooter, offers as drawOffers, pick as pickCard, stepShooter, type ShooterFx, type ShooterGame } from '../shooter/sim'
 import type { Offer } from '../shooter/cards'
+import { addBarriers, type BarrierPiece } from '../shooter/barriers'
 
 /**
  * 슈팅 모드 화면 상태. 계산은 shooter/sim, 여기는 입력(조이스틱·시점 끌기)·프레임 진행·카드 고르기·화면용 값.
@@ -57,6 +58,8 @@ interface ShooterStore {
   status: 'idle' | 'loading' | 'ready' | 'error'
   error?: string
   world: World | null
+  /** 담·울타리 조각 (그리기·미니맵) */
+  barriers: BarrierPiece[]
   game: ShooterGame | null
   snap: ShooterSnap | null
   viewMode: ShooterView
@@ -106,6 +109,7 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 export const useShooter = create<ShooterStore>((set, get) => ({
   status: 'idle',
   world: null,
+  barriers: [],
   game: null,
   snap: null,
   viewMode: 'third',
@@ -115,14 +119,16 @@ export const useShooter = create<ShooterStore>((set, get) => ({
 
   async start(center) {
     lastCenter = center
-    set({ status: 'loading', error: undefined, world: null, game: null, snap: null, offers: null, paused: false, bossAt: -1 })
+    set({ status: 'loading', error: undefined, world: null, barriers: [], game: null, snap: null, offers: null, paused: false, bossAt: -1 })
     try {
       const map = await fetchDefenseMap(center, { kakao: false })
       if (!Array.isArray(map.buildings)) throw new Error('서버가 예전 버전이에요. 서버를 업데이트해 주세요 (git pull, pm2 restart udongdi)')
       const world = buildWorld(map)
+      // 담·울타리는 슈팅 모드 지도에만 세운다
+      const barriers = addBarriers(world, map.barriers)
       const game = createShooter(world, heightAt)
       reset(game)
-      set({ status: 'ready', world, game, snap: snapshot(game) })
+      set({ status: 'ready', world, barriers, game, snap: snapshot(game) })
     } catch (err) {
       set({ status: 'error', error: (err as Error).message })
     }
@@ -143,7 +149,7 @@ export const useShooter = create<ShooterStore>((set, get) => ({
     joy = { x: 0, y: 0 }
     shooterFx.length = 0
     hurtMarks.length = 0
-    set({ status: 'idle', world: null, game: null, snap: null, offers: null, paused: false })
+    set({ status: 'idle', world: null, barriers: [], game: null, snap: null, offers: null, paused: false })
   },
 
   move(jx, jy) {

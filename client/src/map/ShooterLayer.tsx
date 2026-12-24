@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber/native'
-import { Color, DynamicDrawUsage, Fog, InstancedMesh, MeshBasicMaterial, MeshLambertMaterial, OctahedronGeometry, PerspectiveCamera, Vector3, type BufferGeometry } from 'three'
+import { BufferAttribute, BufferGeometry as Geometry, Color, DynamicDrawUsage, Fog, InstancedMesh, DoubleSide, MeshBasicMaterial, MeshLambertMaterial, OctahedronGeometry, PerspectiveCamera, Vector3, type BufferGeometry } from 'three'
 import { inWall } from '@udongdi/shared/sim'
 import { useGame } from '../store/game'
 import { shooterFx, useShooter, view } from '../store/shooter'
@@ -74,6 +74,7 @@ export const ShooterLayer = memo(function ShooterLayer({ rig }: { rig: CameraRig
   if (status !== 'shoot' || !ready) return null
   return (
     <>
+      <BarrierWalls />
       <ShooterActors />
       <ShooterCamera rig={rig} />
       <PlayEffects />
@@ -203,6 +204,73 @@ const ShooterActors = memo(function ShooterActors() {
     </>
   )
 })
+
+/** 담 색: 기본 높이로 종류를 짐작한다 (서버 build-barriers의 BARRIER_HEIGHT) */
+function barrierColor(h: number): [Color, Color] {
+  if (h === 1.6) return [new Color('#5f7f68'), new Color('#94a3a0')] // 울타리
+  if (h === 1.3) return [new Color('#3f6f34'), new Color('#5a8f45')] // 생울타리
+  if (h === 2.2) return [new Color('#8f877a'), new Color('#a8a092')] // 옹벽
+  if (h >= 3.5) return [new Color('#8a7f70'), new Color('#6f6557')] // 성벽
+  return [new Color('#b9b0a2'), new Color('#d6cfc2')] // 담
+}
+
+/** 담·울타리·옹벽: 땅을 따라 4m마다 나눈 얇은 벽 (윗면은 밝게) */
+const BarrierWalls = memo(function BarrierWalls() {
+  const pieces = useShooter((s) => s.barriers)
+  const geometry = useMemo(() => {
+    if (pieces.length === 0) return null
+    const pos: number[] = []
+    const nor: number[] = []
+    const col: number[] = []
+    const T = 0.25
+    const quad = (p: number[][], n: number[], c: Color) => {
+      for (const k of [0, 1, 2, 0, 2, 3]) {
+        pos.push(p[k][0], p[k][1], p[k][2])
+        nor.push(n[0], n[1], n[2])
+        col.push(c.r, c.g, c.b)
+      }
+    }
+    for (const b of pieces) {
+      const [side, top] = barrierColor(b.h)
+      const dx = b.bx - b.ax
+      const dy = b.by - b.ay
+      const len = Math.hypot(dx, dy)
+      const nx = (-dy / len) * T
+      const ny = (dx / len) * T
+      const parts = Math.max(1, Math.ceil(len / 4))
+      for (let k = 0; k < parts; k++) {
+        const x0 = b.ax + (dx * k) / parts
+        const y0 = b.ay + (dy * k) / parts
+        const x1 = b.ax + (dx * (k + 1)) / parts
+        const y1 = b.ay + (dy * (k + 1)) / parts
+        const g0 = heightAt(x0, y0)
+        const g1 = heightAt(x1, y1)
+        const t0 = g0 + b.h
+        const t1 = g1 + b.h
+        // 월드 (x, 높이, -y)
+        const L0 = [x0 + nx, -(y0 + ny)]
+        const L1 = [x1 + nx, -(y1 + ny)]
+        const R0 = [x0 - nx, -(y0 - ny)]
+        const R1 = [x1 - nx, -(y1 - ny)]
+        const n1 = [nx / T, 0, -ny / T]
+        const n2 = [-nx / T, 0, ny / T]
+        quad([[L0[0], g0 - 0.6, L0[1]], [L1[0], g1 - 0.6, L1[1]], [L1[0], t1, L1[1]], [L0[0], t0, L0[1]]], n1, side)
+        quad([[R1[0], g1 - 0.6, R1[1]], [R0[0], g0 - 0.6, R0[1]], [R0[0], t0, R0[1]], [R1[0], t1, R1[1]]], n2, side)
+        quad([[L0[0], t0, L0[1]], [L1[0], t1, L1[1]], [R1[0], t1, R1[1]], [R0[0], t0, R0[1]]], [0, 1, 0], top)
+      }
+    }
+    const g = new Geometry()
+    g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3))
+    g.setAttribute('normal', new BufferAttribute(new Float32Array(nor), 3))
+    g.setAttribute('color', new BufferAttribute(new Float32Array(col), 3))
+    return g
+  }, [pieces])
+  useEffect(() => () => geometry?.dispose(), [geometry])
+  if (!geometry) return null
+  return <mesh geometry={geometry} material={BARRIER_MAT} />
+})
+
+const BARRIER_MAT = new MeshLambertMaterial({ vertexColors: true, side: DoubleSide })
 
 /** 어깨 뒤(3인칭) / 눈높이(1인칭) 카메라 */
 const ShooterCamera = memo(function ShooterCamera({ rig }: { rig: CameraRig }) {

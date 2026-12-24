@@ -1,4 +1,8 @@
+import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
 import { gunzipSync } from 'node:zlib'
+import { DATA_DIR } from '../../common/paths'
 import type { DefenseMap, DefenseStore, LatLng, NodeId, SceneryTile, StoreKind, Vec2 } from '@udongdi/shared/types'
 import { DEFENSE_RADIUS_M } from '@udongdi/shared/config'
 import { parseTileKey, project, tileFlatToLocal, tilesAround } from '@udongdi/shared/geo'
@@ -27,6 +31,8 @@ interface AreaBase {
   graph: ReturnType<typeof buildDefenseGraph>
   notes: string[]
   buildings: Building[]
+  /** 담·울타리 (파일이 없으면 null) */
+  barriers: Array<[number, number[]]> | null
   /** 파일에서 읽은 가게 (OSM, 상가정보). 파일이 없으면 null */
   osm: DefenseStore[] | null
   sbiz: DefenseStore[] | null
@@ -41,6 +47,35 @@ interface Building {
   minY: number
   maxX: number
   maxY: number
+}
+
+/**
+ * 담·울타리 (scripts/build-barriers.ts가 만든 칸별 파일). 반경 안에 점이 하나라도 있는 선만.
+ * 폴더가 아예 없으면 null (아직 안 만듦)
+ */
+async function readBarriers(keys: string[], origin: LatLng, radius: number): Promise<Array<[number, number[]]> | null> {
+  const dir = path.join(DATA_DIR, 'barriers')
+  if (!existsSync(dir)) return null
+  const out: Array<[number, number[]]> = []
+  const r2 = (radius + 20) * (radius + 20)
+  await Promise.all(
+    keys.map(async (key) => {
+      const [row, col] = parseTileKey(key)
+      let lines: Array<[number, number[]]>
+      try {
+        lines = JSON.parse(gunzipSync(await readFile(path.join(dir, String(row), `${col}.json.gz`))).toString('utf8')) as Array<[number, number[]]>
+      } catch {
+        return
+      }
+      for (const [h, flat] of lines) {
+        const pts = tileFlatToLocal(flat, row, col, origin).map((v) => Math.round(v * 10) / 10)
+        let inside = false
+        for (let k = 0; k + 1 < pts.length && !inside; k += 2) inside = pts[k] * pts[k] + pts[k + 1] * pts[k + 1] <= r2
+        if (inside) out.push([h, pts])
+      }
+    }),
+  )
+  return out
 }
 
 async function readBuildings(keys: string[], origin: LatLng): Promise<Building[]> {
@@ -154,7 +189,9 @@ async function areaBase(center: LatLng, radius: number): Promise<AreaBase> {
   const buildings = await readBuildings(keys, center)
   const fromFile = async (source: 'osm' | 'sbiz') => (await fileStores(source, center, radius))?.map((s) => toStore(s, center, buildings)) ?? null
   const notes = [parking ? `주차장 안 길 ${parking.dropped}토막 뺌` : '주차장 길 파일이 없어요 (npm run osm:shops -w server)']
-  const base: AreaBase = { graph, notes, buildings, osm: await fromFile('osm'), sbiz: await fromFile('sbiz') }
+  const barriers = await readBarriers(keys, center, radius)
+  if (!barriers) notes.push('담·울타리 파일이 없어요 (npm run osm:barriers -w server)')
+  const base: AreaBase = { graph, notes, buildings, barriers, osm: await fromFile('osm'), sbiz: await fromFile('sbiz') }
   cache.set(cacheKey, { at: Date.now(), base })
   if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!)
   return base
@@ -190,7 +227,7 @@ export async function defenseMap(center: LatLng, opts: { kakao?: boolean } = {})
   if (base.sbiz) stores.push(...base.sbiz)
   else notes.push('상가정보 가게 파일이 없어요 (npm run sbiz:shops -w server)')
 
-  return { origin: center, radiusM: radius, ...base.graph, stores, ...plainBuildings(base.buildings, stores, radius), notes }
+  return { origin: center, radiusM: radius, ...base.graph, stores, ...plainBuildings(base.buildings, stores, radius), ...(base.barriers ? { barriers: base.barriers } : {}), notes }
 }
 
 /** 가게가 붙지 않은 반경 안 건물 [가운데 x, 가운데 y, 높이]와 같은 차례의 윤곽 */

@@ -3,7 +3,7 @@ import { BufferAttribute, BufferGeometry, DoubleSide, MeshLambertMaterial } from
 import type { NodeId, Vec2 } from '@udongdi/shared/types'
 import type { CameraRig } from './cameraRig'
 import { HideWhenFar } from './Lod'
-import { addContours } from './surfaceShaders'
+import { addContours, addTreads } from './surfaceShaders'
 import { heightAt } from './terrain'
 
 export type RoadClass = 'major' | 'minor' | 'path'
@@ -28,6 +28,25 @@ const ROAD_MATERIAL = Object.fromEntries(
 ) as Record<RoadClass, MeshLambertMaterial>
 // 길에도 등고선: 오르막일수록 줄이 촘촘하다 (언덕이 잘 보이게)
 for (const m of Object.values(ROAD_MATERIAL)) addContours(m, false)
+
+/** 계단(highway=steps): 걷는 길과 같은 폭, 돌 색에 디딤판 줄무늬 */
+const STEPS_MATERIAL = new MeshLambertMaterial({ color: '#cbb9a0', side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 })
+addTreads(STEPS_MATERIAL)
+
+/** buildRibbon과 같은 순서로 정점마다 구간 시작에서 잰 거리 (계단 무늬용) */
+function alongAttribute(segments: Array<[Vec2, Vec2]>): BufferAttribute {
+  const out: number[] = []
+  for (const [a, b] of segments) {
+    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1
+    const count = Math.max(1, Math.ceil(len / DRAPE_STEP_M))
+    for (let k = 0; k < count; k++) {
+      const p = (len * k) / count
+      const q = (len * (k + 1)) / count
+      out.push(p, p, q, q)
+    }
+  }
+  return new BufferAttribute(new Float32Array(out), 1)
+}
 
 /** 멀리 축소하면 일반 도로도 숨긴다 (큰길만 남긴다) */
 const MINOR_MAX_CAMERA_DISTANCE_M = 2200
@@ -102,15 +121,24 @@ interface Props {
 export function RoadMesh({ positions, segments, rig, tileKey }: Props) {
   const geometries = useMemo(() => {
     const groups: Record<RoadClass, Array<[Vec2, Vec2]>> = { major: [], minor: [], path: [] }
+    const steps: Array<[Vec2, Vec2]> = []
     for (const [a, b, highway] of segments) {
       const pa = positions.get(a)
       const pb = positions.get(b)
-      if (pa && pb) groups[classify(highway)].push([pa, pb])
+      if (!pa || !pb) continue
+      if (highway === 'steps') steps.push([pa, pb])
+      else groups[classify(highway)].push([pa, pb])
     }
-    return (Object.keys(groups) as RoadClass[]).map((cls) => ({
+    const out: Array<{ cls: RoadClass | 'steps'; geometry: BufferGeometry }> = (Object.keys(groups) as RoadClass[]).map((cls) => ({
       cls,
       geometry: buildRibbon(groups[cls], ROAD_STYLE[cls].width, ROAD_STYLE[cls].height, tileKey),
     }))
+    if (steps.length > 0) {
+      const geometry = buildRibbon(steps, ROAD_STYLE.path.width, ROAD_STYLE.path.height + 0.01, tileKey)
+      geometry.setAttribute('aAlong', alongAttribute(steps))
+      out.push({ cls: 'steps', geometry })
+    }
+    return out
   }, [positions, segments, tileKey])
 
   useEffect(() => () => geometries.forEach((g) => g.geometry.dispose()), [geometries])
@@ -118,10 +146,10 @@ export function RoadMesh({ positions, segments, rig, tileKey }: Props) {
   return (
     <>
       {geometries.map(({ cls, geometry }) => {
-        const mesh = <mesh key={cls} geometry={geometry} material={ROAD_MATERIAL[cls]} />
+        const mesh = <mesh key={cls} geometry={geometry} material={cls === 'steps' ? STEPS_MATERIAL : ROAD_MATERIAL[cls]} />
         if (cls === 'major') return mesh
         return (
-          <HideWhenFar key={cls} rig={rig} maxDistance={cls === 'path' ? PATH_MAX_CAMERA_DISTANCE_M : MINOR_MAX_CAMERA_DISTANCE_M}>
+          <HideWhenFar key={cls} rig={rig} maxDistance={cls === 'path' || cls === 'steps' ? PATH_MAX_CAMERA_DISTANCE_M : MINOR_MAX_CAMERA_DISTANCE_M}>
             {mesh}
           </HideWhenFar>
         )

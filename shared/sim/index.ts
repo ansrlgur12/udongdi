@@ -1,5 +1,5 @@
 export { SIM, type SimConfig } from './config'
-export { buildWorld, distToRing, edgeDir, inWall, insideRing, nearestPos, posXY, type Pos, type World, type WorldBuilding, type WorldStore } from './world'
+export { addWall, buildWorld, distToRing, edgeDir, inWall, insideRing, nearestPos, posXY, type Pos, type World, type WorldBuilding, type WorldStore } from './world'
 export { buildField, fieldCost, stepOnField, type Field, type Goal } from './field'
 export {
   applyCommand,

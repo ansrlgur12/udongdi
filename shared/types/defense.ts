@@ -23,6 +23,11 @@ export interface DefenseMap {
    * 예전 서버·시뮬레이터 지도에는 없다
    */
   footprints?: number[][]
+  /**
+   * 담·울타리·옹벽 (OSM barrier) [높이(m), 선 [x0, y0, x1, y1, ...]]. 반경 안에 걸친 것만, 0.1m 단위.
+   * 슈팅 모드에서 넘지 못하는 벽. 서버에서 npm run osm:barriers를 안 했으면 없다
+   */
+  barriers?: Array<[number, number[]]>
   /** 데이터가 빠진 이유 등 개발용 알림 (예: 카카오 키 없음) */
   notes: string[]
 }

@@ -225,10 +225,12 @@ function rayFree(g: ShooterGame, ax: number, ay: number, bx: number, by: number)
   const dx = bx - ax
   const dy = by - ay
   const len = Math.sqrt(dx * dx + dy * dy)
-  const steps = Math.ceil(len)
+  // 0.4m마다 (담·울타리는 두께 0.5m라 건너뛰지 않게)
+  const STEP = 0.4
+  const steps = Math.ceil(len / STEP)
   for (let k = 1; k <= steps; k++) {
-    const t = Math.min(len, k)
-    if (inWall(g.world, ax + (dx / len) * t, ay + (dy / len) * t)) return Math.max(0, t - 0.5)
+    const t = Math.min(len, k * STEP)
+    if (inWall(g.world, ax + (dx / len) * t, ay + (dy / len) * t)) return Math.max(0, t - 0.3)
   }
   return len
 }

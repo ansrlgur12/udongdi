@@ -282,11 +282,20 @@ function Minimap() {
     shapes.push(d + 'Z')
     if (shapes.length > 160) break
   }
+  // 담·울타리 (노란 선)
+  let fences = ''
+  for (const b of useShooter.getState().barriers) {
+    if (Math.abs(b.ax - p.x) > MINI_RANGE + 10 || Math.abs(b.ay - p.y) > MINI_RANGE + 10) continue
+    const [x0, y0] = toMini(b.ax, b.ay)
+    const [x1, y1] = toMini(b.bx, b.by)
+    fences += `M${x0.toFixed(1)} ${y0.toFixed(1)}L${x1.toFixed(1)} ${y1.toFixed(1)}`
+  }
   return (
     <View pointerEvents="none" style={styles.mini}>
       <Svg width={MINI} height={MINI}>
         <Rect x={0} y={0} width={MINI} height={MINI} fill="rgba(15,23,42,0.55)" />
         <Path d={shapes.join('')} fill="#94a3b8" />
+        <Path d={fences} stroke="#fbbf24" strokeWidth={1.4} fill="none" />
         {g.mons.map((m) => {
           const [x, y] = toMini(m.x, m.y)
           if (x < -4 || y < -4 || x > MINI + 4 || y > MINI + 4) return null

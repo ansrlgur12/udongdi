@@ -199,7 +199,7 @@ function squareOffRoad(world: World, x: number, y: number): number[] | null {
   return [x - half, y - half, x + half, y - half, x + half, y + half, x - half, y + half]
 }
 
-function addWall(world: World, ring: number[]) {
+export function addWall(world: World, ring: number[]) {
   let minX = Infinity
   let minY = Infinity
   let maxX = -Infinity
