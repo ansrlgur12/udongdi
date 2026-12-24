@@ -1,5 +1,5 @@
 export { SIM, type SimConfig } from './config'
-export { buildWorld, distToRing, edgeDir, insideRing, nearestPos, posXY, type Pos, type World, type WorldBuilding, type WorldStore } from './world'
+export { buildWorld, distToRing, edgeDir, inWall, insideRing, nearestPos, posXY, type Pos, type World, type WorldBuilding, type WorldStore } from './world'
 export { buildField, fieldCost, stepOnField, type Field, type Goal } from './field'
 export {
   applyCommand,
@@ -55,7 +55,7 @@ export {
   type Point,
   type ResearchItem,
 } from './engine'
-export { cellOf, type Nav } from './nav'
+export { cellCenter, cellOf, downhill, INF, navField, nearestOpen, type Nav, type NavField } from './nav'
 export { hashState } from './hash'
 export { nextRandom, randomInt } from './rng'
 export { makeStrategy, pickBase, replay, simulate, type SimResult, type Strategy, type StrategyName } from './strategy'

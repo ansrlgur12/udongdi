@@ -31,7 +31,7 @@ export function DayNight() {
   useFrame((_, delta) => {
     const g = useGame.getState()
     // 게임 중(판)은 저녁: 가로등과 창문 불이 켜지는 어두운 분위기 (기획서: 밤 배경). 지도 고르기는 아침
-    const hour = g.screen !== 'game' ? kstHour() : g.status === 'play' ? PLAY_HOUR : GAME_START_HOUR
+    const hour = g.screen !== 'game' ? kstHour() : g.status === 'play' || g.status === 'shoot' ? PLAY_HOUR : GAME_START_HOUR
     const target = skyAt(hour, sky.current)
     const k = first.current ? 1 : 1 - Math.exp(-delta * EASE_PER_S)
     first.current = false

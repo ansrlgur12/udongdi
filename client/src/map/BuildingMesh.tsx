@@ -4,6 +4,7 @@ import type { LatLng } from '@udongdi/shared/types'
 import { project } from '@udongdi/shared/geo'
 import { useMapTiles } from '../store/mapTiles'
 import { nightMaterials } from './daylight'
+import { addFacade } from './surfaceShaders'
 import { terrainHeightAt } from './terrain'
 import { LANDMARKS, type TowerStyle } from './landmarks'
 
@@ -85,11 +86,14 @@ class GeometryBuilder {
   positions: number[] = []
   normals: number[] = []
   colors: number[] = []
+  /** 벽 무늬용 (벽 따라 m, 바닥에서 높이 m, 벽 길이 m). 무늬 없는 면은 0 (surfaceShaders.addFacade) */
+  faces: number[] = []
 
-  push(x: number, y: number, z: number, nx: number, ny: number, nz: number, c: Color) {
+  push(x: number, y: number, z: number, nx: number, ny: number, nz: number, c: Color, fu = 0, fh = 0, flen = 0) {
     this.positions.push(x, y, z)
     this.normals.push(nx, ny, nz)
     this.colors.push(c.r, c.g, c.b)
+    this.faces.push(fu, fh, flen)
   }
 
   /** 외곽선을 중심 기준 scale배 한 지붕 */
@@ -104,7 +108,7 @@ class GeometryBuilder {
   }
 
   /** y0~y1 사이 벽 한 바퀴. 위아래 외곽선을 중심 기준 s0, s1배로 줄일 수 있다 (가늘어지는 탑) */
-  walls(pts: Vector2[], y0: number, y1: number, c: Color, center = centroid(pts), s0 = 1, s1 = 1) {
+  walls(pts: Vector2[], y0: number, y1: number, c: Color, center = centroid(pts), s0 = 1, s1 = 1, facadeBase?: number) {
     const at = (p: Vector2, s: number) => [center.x + (p.x - center.x) * s, -(center.y + (p.y - center.y) * s)]
     for (let j = 0; j < pts.length; j++) {
       const a = pts[j]
@@ -118,12 +122,17 @@ class GeometryBuilder {
       const [bx0, bz0] = at(b, s0)
       const [ax1, az1] = at(a, s1)
       const [bx1, bz1] = at(b, s1)
-      this.push(ax0, y0, az0, nx, 0, nz, c)
-      this.push(bx0, y0, bz0, nx, 0, nz, c)
-      this.push(bx1, y1, bz1, nx, 0, nz, c)
-      this.push(ax0, y0, az0, nx, 0, nz, c)
-      this.push(bx1, y1, bz1, nx, 0, nz, c)
-      this.push(ax1, y1, az1, nx, 0, nz, c)
+      // 무늬: 벽마다 0부터 (밤 창문 불빛과 같은 자리)
+      const f = facadeBase !== undefined
+      const h0 = f ? y0 - facadeBase : 0
+      const h1 = f ? y1 - facadeBase : 0
+      const L = f ? len : 0
+      this.push(ax0, y0, az0, nx, 0, nz, c, 0, h0, L)
+      this.push(bx0, y0, bz0, nx, 0, nz, c, L, h0, L)
+      this.push(bx1, y1, bz1, nx, 0, nz, c, L, h1, L)
+      this.push(ax0, y0, az0, nx, 0, nz, c, 0, h0, L)
+      this.push(bx1, y1, bz1, nx, 0, nz, c, L, h1, L)
+      this.push(ax1, y1, az1, nx, 0, nz, c, 0, h1, L)
     }
   }
 
@@ -133,6 +142,7 @@ class GeometryBuilder {
     geometry.setAttribute('position', new BufferAttribute(new Float32Array(this.positions), 3))
     geometry.setAttribute('normal', new BufferAttribute(new Float32Array(this.normals), 3))
     geometry.setAttribute('color', new BufferAttribute(new Float32Array(this.colors), 3))
+    geometry.setAttribute('aFace', new BufferAttribute(new Float32Array(this.faces), 3))
     return geometry
   }
 }
@@ -182,7 +192,7 @@ function buildLow(low: Low[], out: GeometryBuilder) {
     roof.set(PALETTE[i % PALETTE.length])
     wall.copy(roof).multiplyScalar(WALL_SHADE)
     out.roof(pts, base + height, roof)
-    out.walls(pts, base - SINK_M, base + height, wall)
+    out.walls(pts, base - SINK_M, base + height, wall, undefined, 1, 1, base)
   }
 }
 
@@ -327,6 +337,7 @@ function buildBeacons(points: number[]): BufferGeometry | null {
 
 /** 건물 몸체 재질. 모든 타일이 같이 쓴다 (타일마다 재질을 새로 만들지 않게) */
 const BODY_MATERIAL = new MeshLambertMaterial({ vertexColors: true })
+addFacade(BODY_MATERIAL)
 
 /**
  * 타일 하나의 건물을 합친다 (드로우콜을 줄이려고).

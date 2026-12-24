@@ -15,6 +15,7 @@ import { PinPanel } from './ui/PinPanel'
 import { MapPanel } from './ui/MapPanel'
 import { VerifyPanel } from './ui/VerifyPanel'
 import { PlayHud } from './ui/PlayHud'
+import { ShooterHud } from './ui/ShooterHud'
 import { usePlay } from './store/play'
 import { useDefense } from './store/defense'
 import { CenterPin } from './ui/CenterPin'
@@ -55,6 +56,7 @@ export default function App() {
   const picking = inGame && status === 'pick'
   const verifying = inGame && status === 'verify'
   const playing = inGame && status === 'play'
+  const shooting = inGame && status === 'shoot'
   const mapOrigin = useMapTiles((s) => s.origin)
 
   // 로딩 화면이 init(저장된 신원, 지도 영역, 소리)을 마치면 메뉴로
@@ -85,6 +87,9 @@ export default function App() {
     } else if (status === 'verify') {
       rig.distance = VERIFY_CAMERA.distance
       rig.pitch = VERIFY_CAMERA.pitch
+    } else if (status === 'shoot') {
+      // 슈팅 모드 카메라는 ShooterLayer가 잡는다
+      return
     } else if (status === 'play') {
       rig.distance = PLAY_CAMERA.distance
       rig.pitch = PLAY_CAMERA.pitch
@@ -168,12 +173,12 @@ export default function App() {
             <View style={styles.sceneWrap}>
               {/* 3D 지도는 게임 화면에서만 그린다. 메뉴에서는 멈춰 두고 메뉴가 덮는다 */}
               <RoadScene rig={rig} picker={picker} active={inGame} />
-              {inGame && <CameraGestures rig={rig} onLongPress={picking ? pickAt : undefined} onTap={verifying ? verifyTap : playing ? playTap : undefined} drag={playing ? playDrag : undefined} />}
+              {inGame && !shooting && <CameraGestures rig={rig} onLongPress={picking ? pickAt : undefined} onTap={verifying ? verifyTap : playing ? playTap : undefined} drag={playing ? playDrag : undefined} />}
               {/* 카카오 택시처럼 지도 한가운데 고정 핀: 지도를 움직여 핀 아래를 맵 중심으로 */}
               {picking && !placeSheet && <CenterPin rig={rig} />}
               {picking && <PlaceSheet near={focusLatLng} onChosen={onPlaceChosen} />}
 
-              {inGame && (
+              {inGame && !shooting && (
                 <>
                   <Compass rig={rig} top={10} />
                   <Pressable style={[styles.roundButton, { top: 60 }]} onPress={() => (rig.following = true)}>
@@ -182,13 +187,14 @@ export default function App() {
                 </>
               )}
               {/* 아래 패널은 둥근 모서리만큼 지도 위로 올라오니 그만큼 비켜 둔다 */}
-              <Text style={[styles.attribution, inGame && !playing && styles.attributionRaised]}>© OpenStreetMap contributors</Text>
+              <Text style={[styles.attribution, inGame && !playing && !shooting && styles.attributionRaised]}>© OpenStreetMap contributors</Text>
               {/* 게임 중: 상태·메뉴·조이스틱을 지도 위에 얹는다 (아래 패널 없음) */}
               {playing && <PlayHud rig={rig} />}
+              {shooting && <ShooterHud />}
               {booted && screen === 'menu' && <MainMenu />}
             </View>
 
-            {inGame && (picking ? <PinPanel onLocate={locateHere} /> : verifying ? <VerifyPanel /> : playing ? null : <MapPanel />)}
+            {inGame && (picking ? <PinPanel onLocate={locateHere} /> : verifying ? <VerifyPanel /> : playing || shooting ? null : <MapPanel />)}
             {inGame && mapLoading !== null && <MapLoading key={mapLoading} onDone={() => setMapLoading(null)} />}
           </View>
           {/* 로딩 화면은 자기 상태바를 쓴다. 메뉴는 밤 하늘 위라 흰 글자 */}

@@ -3,6 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber/native'
 import { Fog, Vector3 } from 'three'
 import { unproject } from '@udongdi/shared/geo'
 import { useMapTiles } from '../store/mapTiles'
+import { useGame } from '../store/game'
 import type { CameraRig } from './cameraRig'
 import { inRegionLatLng } from './region'
 import { heightAt } from './terrain'
@@ -26,6 +27,8 @@ export function FollowCamera({ target, rig }: Props) {
   const lastInside = useRef(new Vector3())
 
   useFrame((_, delta) => {
+    // 슈팅 모드는 ShooterLayer가 카메라를 잡는다
+    if (useGame.getState().status === 'shoot') return
     const t = 1 - Math.exp(-delta * 10)
     rig.yaw += rig.spin * delta
     const c = current.current

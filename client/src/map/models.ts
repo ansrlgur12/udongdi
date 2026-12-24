@@ -194,6 +194,37 @@ export function heroGeometry(): BufferGeometry {
   return b.build()
 }
 
+/** 슈팅 모드 주인공: 모자 쓴 동네 사람, 후드티, 두 손으로 든 비비탄 총. 키 약 1.8 (실제 크기) */
+export function gunnerGeometry(): BufferGeometry {
+  const b = new Builder()
+  for (const z of [-0.13, 0.13]) {
+    b.box(0.2, 0.8, 0.2, '#334155', 0, 0.4, z)
+    b.box(0.3, 0.12, 0.22, '#f8fafc', 0.04, 0.06, z)
+  }
+  b.box(0.36, 0.62, 0.5, '#ef4444', 0, 1.1, 0)
+  b.box(0.2, 0.3, 0.42, '#dc2626', -0.22, 1.3, 0)
+  b.box(0.34, 0.34, 0.34, SKIN, 0.02, 1.6, 0)
+  b.box(0.38, 0.12, 0.38, '#1e3a8a', 0, 1.8, 0)
+  b.box(0.22, 0.05, 0.34, '#1e3a8a', 0.24, 1.75, 0)
+  // 두 팔을 앞으로, 총
+  b.box(0.42, 0.13, 0.13, '#ef4444', 0.2, 1.22, 0.2, { ry: 0.35 })
+  b.box(0.42, 0.13, 0.13, '#ef4444', 0.2, 1.22, -0.12, { ry: -0.2 })
+  b.box(0.75, 0.12, 0.1, '#1f2937', 0.5, 1.28, 0.04)
+  b.box(0.18, 0.2, 0.08, '#1f2937', 0.3, 1.16, 0.04)
+  b.box(0.12, 0.1, 0.12, '#f97316', 0.88, 1.28, 0.04)
+  return b.build()
+}
+
+/** 회전 우산: 펼친 우산 (위에서 봐도 잘 보이게 알록달록) */
+export function umbrellaGeometry(): BufferGeometry {
+  const b = new Builder()
+  b.cone(0.75, 0.4, 8, '#a78bfa', 0, 1.6, 0)
+  b.cone(0.5, 0.42, 8, '#f9a8d4', 0, 1.62, 0)
+  b.cyl(0.03, 0.03, 1.1, 4, '#374151', 0, 1.0, 0)
+  b.box(0.15, 0.04, 0.04, '#374151', 0.06, 0.45, 0)
+  return b.build()
+}
+
 /** 타워: 돌 받침, 기둥, 파란 띠, 성가퀴, 파란 고깔 지붕과 깃발. 높이 약 19, 반지름 3.5 */
 export function towerGeometry(): BufferGeometry {
   const b = new Builder()

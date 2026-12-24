@@ -6,6 +6,7 @@ import { currentLatLng } from '../lib/locate'
 import { useMapTiles } from './mapTiles'
 import { useDefense } from './defense'
 import { usePlay } from './play'
+import { useShooter } from './shooter'
 import { useProfile } from './profile'
 import { readSave } from '../lib/saveGame'
 import type { LabItem, Mode } from '@udongdi/shared/sim'
@@ -20,7 +21,7 @@ import type { LabItem, Mode } from '@udongdi/shared/sim'
 
 export type Screen = 'loading' | 'menu' | 'game'
 /** verify: 1단계 지도 검증 (개발용, 출시 전에 뺀다) */
-export type GameStatus = 'pick' | 'map' | 'verify' | 'play'
+export type GameStatus = 'pick' | 'map' | 'verify' | 'play' | 'shoot'
 
 /** 지도에서 고르거나 검색한 위치 */
 export interface Spot {
@@ -74,6 +75,9 @@ interface GameState {
   /** 4단계: 고른 동네에서 판을 시작한다 / 그만하고 지도로 */
   openPlay: (mode: Mode) => void
   closePlay: () => void
+  /** 슈팅 모드: 고른 동네에서 시작 / 그만하고 지도로 */
+  openShoot: () => void
+  closeShoot: () => void
   /** 메뉴의 "이어하기": 저장한 기지를 불러온다 */
   resume: () => Promise<void>
 }
@@ -158,6 +162,16 @@ export const useGame = create<GameState>((set, get) => ({
 
   closePlay() {
     usePlay.getState().quit()
+    set({ status: 'map' })
+  },
+
+  openShoot() {
+    set({ status: 'shoot' })
+    void useShooter.getState().start(get().center.latLng)
+  },
+
+  closeShoot() {
+    useShooter.getState().quit()
     set({ status: 'map' })
   },
 

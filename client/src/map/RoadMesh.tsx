@@ -3,6 +3,7 @@ import { BufferAttribute, BufferGeometry, DoubleSide, MeshLambertMaterial } from
 import type { NodeId, Vec2 } from '@udongdi/shared/types'
 import type { CameraRig } from './cameraRig'
 import { HideWhenFar } from './Lod'
+import { addContours } from './surfaceShaders'
 import { heightAt } from './terrain'
 
 export type RoadClass = 'major' | 'minor' | 'path'
@@ -25,6 +26,8 @@ const ROAD_MATERIAL = Object.fromEntries(
     new MeshLambertMaterial({ color: ROAD_STYLE[cls].color, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }),
   ]),
 ) as Record<RoadClass, MeshLambertMaterial>
+// 길에도 등고선: 오르막일수록 줄이 촘촘하다 (언덕이 잘 보이게)
+for (const m of Object.values(ROAD_MATERIAL)) addContours(m, false)
 
 /** 멀리 축소하면 일반 도로도 숨긴다 (큰길만 남긴다) */
 const MINOR_MAX_CAMERA_DISTANCE_M = 2200

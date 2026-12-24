@@ -19,7 +19,7 @@ const RADIUS = 26
 export function MapPanel() {
   const insets = useSafeAreaInsets()
   const center = useGame((s) => s.center)
-  const { backToPick, setScreen, openVerify, openPlay } = useGame()
+  const { backToPick, setScreen, openVerify, openPlay, openShoot } = useGame()
   const save = useSave((s) => s.meta)
   // 시작을 누르면 모드를 고른다 (저장한 기지가 있으면 버린다고 알린다)
   const [choosing, setChoosing] = useState(false)
@@ -52,6 +52,7 @@ export function MapPanel() {
           )}
           <GameButton label="웨이브 모드" sub={`${SIM.waveModeWaves}웨이브를 다 막으면 승리 · 10·20웨이브 보스`} color="yellow" size="md" onPress={() => (playEffect('tap'), setChoosing(false), openPlay('wave'))} />
           <GameButton label="인피니티 모드" sub="무너질 때까지 끝없이 · 몇 웨이브 버텼는지가 기록" color="purple" size="md" onPress={() => (playEffect('tap'), setChoosing(false), openPlay('infinity'))} />
+          <GameButton label="슈팅 모드 (시험판)" sub="우리 동네를 직접 걸으며 몰려오는 몬스터를 쏜다 · 카드로 강화" color="red" size="md" onPress={() => (playEffect('tap'), setChoosing(false), openShoot())} />
           <GameButton label="취소" color="white" size="sm" onPress={() => setChoosing(false)} />
         </>
       ) : (

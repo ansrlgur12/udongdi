@@ -26,8 +26,8 @@ export const facing = new WeakMap<object, { x: number; y: number }>()
 /** 동작 길이 (초) */
 export const LUNGE_S = 0.32
 
-type Shot = 'bullet' | 'orb' | 'bossOrb'
-type Burst = 'hit' | 'spark' | 'blue' | 'boom' | 'muzzle'
+export type Shot = 'bullet' | 'orb' | 'bossOrb' | 'pellet' | 'zap' | 'rocket'
+export type Burst = 'hit' | 'spark' | 'blue' | 'boom' | 'muzzle'
 
 interface Flying {
   shot: Shot
@@ -118,13 +118,23 @@ export function takeFx(events: FxEvent[], world: World, time: number) {
   events.length = 0
 }
 
+/** 슈팅 모드 등에서 직접: 탄 하나 (월드 높이 az, bz). 닿으면 then이 터진다 (크기 size) */
+export function fxShot(shot: Shot, time: number, dur: number, ax: number, ay: number, az: number, bx: number, by: number, bz: number, then: Burst) {
+  if (flying.length < FLY_CAP) flying.push({ shot, t0: time, dur, ax, ay, az, bx, by, bz, then })
+}
+
+/** 슈팅 모드 등에서 직접: 터짐 하나 */
+export function fxBurst(burst: Burst, time: number, x: number, y: number, z: number, size: number, dur: number) {
+  addBurst(burst, time, x, y, z, size, dur)
+}
+
 /** 판을 새로 시작하면 남은 연출을 비운다 */
 export function clearFx() {
   flying.length = 0
   bursts.length = 0
 }
 
-const SHOT_SIZE: Record<Shot, number> = { bullet: 1, orb: 1.1, bossOrb: 2.6 }
+const SHOT_SIZE: Record<Shot, number> = { bullet: 1, orb: 1.1, bossOrb: 2.6, pellet: 0.5, zap: 1, rocket: 0.6 }
 const BURST_COLOR: Record<Burst, string> = { hit: '#fb923c', spark: '#fde047', blue: '#e0f2fe', boom: '#c084fc', muzzle: '#fef08a' }
 
 const mat = (color: string, opacity = 0.95) => new MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false })
@@ -145,6 +155,9 @@ export const PlayEffects = memo(function PlayEffects() {
       bullet: make(bulletGeo, '#fde047', FLY_CAP),
       orb: make(orbGeo, '#38bdf8', FLY_CAP),
       bossOrb: make(orbGeo, '#a855f7', 32),
+      pellet: make(bulletGeo, '#fef08a', FLY_CAP),
+      zap: make(bulletGeo, '#67e8f9', FLY_CAP),
+      rocket: make(orbGeo, '#f472b6', 64),
     }
     const burstMeshes = Object.fromEntries(
       (Object.keys(BURST_COLOR) as Burst[]).map((b) => [b, make(orbGeo, BURST_COLOR[b], BURST_CAP, 0.8)]),
@@ -182,11 +195,11 @@ export const PlayEffects = memo(function PlayEffects() {
       }
       if (k < 0) continue
       // 구슬은 살짝 포물선
-      const arc = f.shot === 'bullet' ? 0 : Math.sin(Math.PI * k) * (f.shot === 'bossOrb' ? 6 : 3)
+      const arc = f.shot === 'bullet' || f.shot === 'pellet' || f.shot === 'zap' ? 0 : Math.sin(Math.PI * k) * (f.shot === 'bossOrb' ? 6 : f.shot === 'rocket' ? 5 : 3)
       tmp.p.set(f.ax + (f.bx - f.ax) * k, f.az + (f.bz - f.az) * k + arc, -(f.ay + (f.by - f.ay) * k))
       tmp.dir.set(f.bx - f.ax, f.bz - f.az, -(f.by - f.ay)).normalize()
       tmp.q.setFromUnitVectors(tmp.x, tmp.dir)
-      const sz = SHOT_SIZE[f.shot] * (f.shot === 'bullet' ? 1 : 1 + Math.sin(time * 30) * 0.12)
+      const sz = SHOT_SIZE[f.shot] * (f.shot === 'bullet' || f.shot === 'pellet' || f.shot === 'zap' ? 1 : 1 + Math.sin(time * 30) * 0.12)
       tmp.s.set(sz, sz, sz)
       tmp.m.compose(tmp.p, tmp.q, tmp.s)
       put(meshes.shots[f.shot], f.shot)

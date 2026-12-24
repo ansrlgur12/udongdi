@@ -9,6 +9,7 @@ import { useMapTiles } from '../store/mapTiles'
 import { terrainFloor, terrainGrid } from './terrain'
 import { forEachSeaTile, regionReady } from './region'
 import { WATER_COLOR } from './WaterMesh'
+import { addContours } from './surfaceShaders'
 import type { CameraRig } from './cameraRig'
 
 /** 높이별 땅 색 [해발 m, 색]: 평지 풀밭 → 산 숲 → 높은 산 바위 */
@@ -31,6 +32,7 @@ function colorAt(h: number, out: Color) {
 
 // 모든 타일이 같이 쓴다
 const material = new MeshLambertMaterial({ vertexColors: true })
+addContours(material, true)
 
 /** 타일 한 칸의 땅. 격자 점을 정점으로 쓰고(coarse면 하나 걸러), 높이로 색을 칠한다 */
 function buildTerrain(key: string, origin: LatLng, coarse: boolean): BufferGeometry | null {
