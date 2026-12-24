@@ -110,7 +110,9 @@ const lngE7 = new Int32Array(needIds.length).fill(MISSING)
 {
   let p = 0
   for await (const it of stream({ node: false, way: false, relation: false })) {
-    if (it.type !== 'node') break
+    // 맨 앞에 머리 정보가 올 수 있어서 way·relation이 나올 때만 멈춘다
+    if (it.type === 'way' || it.type === 'relation') break
+    if (it.type !== 'node') continue
     while (p < needIds.length && needIds[p] < it.id) p++
     if (p < needIds.length && needIds[p] === it.id) {
       latE7[p] = Math.round(it.lat * 1e7)
@@ -118,7 +120,15 @@ const lngE7 = new Int32Array(needIds.length).fill(MISSING)
     }
   }
 }
-log('노드 좌표 채움')
+{
+  let got = 0
+  for (const v of latE7) if (v !== MISSING) got++
+  log(`노드 좌표 채움 ${got}/${needIds.length}`)
+  if (got === 0) {
+    console.error('노드 좌표를 하나도 못 찾았어요. 원본 파일을 확인해 주세요')
+    process.exit(1)
+  }
+}
 
 const indexOf = (id: number) => {
   let lo = 0
@@ -190,6 +200,7 @@ for (const w of kindWays) {
   t.map[`${first[0]},${first[1]}`] = w.kind
 }
 await rm(KINDS_TMP, { recursive: true, force: true })
+await mkdir(KINDS_TMP, { recursive: true })
 for (const t of kindTiles.values()) {
   const dir = path.join(KINDS_TMP, String(t.row))
   await mkdir(dir, { recursive: true })
@@ -198,6 +209,7 @@ for (const t of kindTiles.values()) {
 log(`건물 종류 칸 ${kindTiles.size}개`)
 
 await rm(TMP, { recursive: true, force: true })
+await mkdir(TMP, { recursive: true })
 let bytes = 0
 for (const t of tiles.values()) {
   const dir = path.join(TMP, String(t.row))
