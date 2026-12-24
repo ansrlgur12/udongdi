@@ -1,4 +1,4 @@
-import { LowResRender } from './LowResRender'
+import { LowResRender, makeRenderer } from './LowResRender'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { Canvas } from '@react-three/fiber/native'
 import type { Point } from '@udongdi/shared/types'
@@ -182,6 +182,6 @@ export const RoadScene = memo(function RoadScene({ rig, picker, active }: Props)
 
 // Canvas에 넘기는 값은 늘 같은 객체로 (다시 그릴 때 설정을 새로 맞추지 않게)
 const CANVAS_STYLE = { flex: 1 }
-const GL_OPTIONS = { antialias: false }
+const GL_OPTIONS = makeRenderer
 const onGlCreated = () => bootStep('3D 지도(GL) 준비 완료')
 const CAMERA = { position: [0, 200, 150] as [number, number, number], fov: CAMERA_FOV_DEG, near: 2, far: 24000 }

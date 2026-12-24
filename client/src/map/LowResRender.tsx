@@ -27,6 +27,19 @@ const DPR_SHOOT = 1.5
 
 let broken = false
 
+/**
+ * 렌더러가 원래 가진 render. r3f native는 onCreated에서 gl.render를 "그리고 곧바로 화면에 내보내기(endFrameEXP)"로 바꿔 끼우는데,
+ * 중간 그림에 그릴 때는 내보내면 안 되어서 바꿔 끼우기 전 것을 따로 쥔다 (RoadScene의 makeRenderer가 채운다)
+ */
+const rawRender = new WeakMap<WebGLRenderer, WebGLRenderer['render']>()
+
+/** Canvas gl 자리에 넣는 렌더러 만들기 */
+export function makeRenderer(defaults: ConstructorParameters<typeof WebGLRenderer>[0]) {
+  const r = new WebGLRenderer({ ...defaults, antialias: false })
+  rawRender.set(r, r.render.bind(r))
+  return r
+}
+
 export function LowResRender() {
   const gl = useThree((s) => s.gl)
   const shooting = useGame((s) => s.status === 'shoot')
@@ -61,11 +74,11 @@ export function LowResRender() {
 
   // 우선순위 1: 이 함수가 있으면 r3f는 스스로 그리지 않는다. 오류가 나면 바로 그리기로 돌아간다
   useFrame((state) => {
-    const render = WebGLRenderer.prototype.render
+    const raw = rawRender.get(gl)
     const ctx = gl.getContext() as WebGLRenderingContext & { endFrameEXP?: () => void }
-    if (!pass || broken) {
-      render.call(gl, state.scene, state.camera)
-      ctx.endFrameEXP?.()
+    // 바로 그리기: r3f가 바꿔 끼운 gl.render가 그리고 내보내기까지 한다
+    if (!pass || broken || !raw) {
+      gl.render(state.scene, state.camera)
       return
     }
     try {
@@ -75,7 +88,7 @@ export function LowResRender() {
       const k = want / native
       if (k > 0.95) {
         // 이미 충분히 낮은 해상도 기기: 늘려 붙일 필요 없음
-        render.call(gl, state.scene, state.camera)
+        raw(state.scene, state.camera)
         ctx.endFrameEXP?.()
         return
       }
@@ -86,14 +99,18 @@ export function LowResRender() {
       gl.setRenderTarget(pass.target)
       // 새 크기로 처음 붙였을 때 그림판이 제대로 됐는지 본다 (안 되면 까만 화면 대신 바로 그리기)
       if (resized && ctx.checkFramebufferStatus(ctx.FRAMEBUFFER) !== ctx.FRAMEBUFFER_COMPLETE) throw new Error('framebuffer incomplete')
-      render.call(gl, state.scene, state.camera)
+      raw(state.scene, state.camera)
       gl.setRenderTarget(null)
-      render.call(gl, pass.scene, pass.camera)
+      raw(pass.scene, pass.camera)
     } catch (err) {
       console.warn('[LowResRender] 낮은 해상도 그리기 실패, 바로 그리기로', err)
       broken = true
-      gl.setRenderTarget(null)
-      render.call(gl, state.scene, state.camera)
+      try {
+        gl.setRenderTarget(null)
+        raw(state.scene, state.camera)
+      } catch {
+        // 다음 프레임부터 바로 그리기
+      }
     }
     ctx.endFrameEXP?.()
   }, 1)
