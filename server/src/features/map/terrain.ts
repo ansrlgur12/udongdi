@@ -151,6 +151,14 @@ const building = new Map<string, Promise<TerrainTile>>()
 export async function terrainTile(key: string, smooth = false): Promise<TerrainTile> {
   if (!TILE_KEY.test(key)) throw new HttpError(400, '잘못된 타일 키입니다')
   const [row, col] = parseTileKey(key)
+  // 국토지리정보원 DEM(약 10m 격자, scripts/import-dem.ts)이 있는 칸은 그것을 먼저
+  if (smooth) {
+    try {
+      return JSON.parse(await readFile(path.join(DATA_DIR, 'terrain', 'grid-dem', String(row), `${col}.json`), 'utf8')) as TerrainTile
+    } catch {
+      // 없으면 다듬은 공개 고도
+    }
+  }
   const file = smooth ? path.join(DATA_DIR, 'terrain', 'grid-smooth', String(row), `${col}.json`) : path.join(CACHE_DIR, 'grid', String(row), `${col}.json`)
   try {
     return JSON.parse(await readFile(file, 'utf8')) as TerrainTile

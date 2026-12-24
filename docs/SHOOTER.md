@@ -26,7 +26,9 @@
 
 ## 땅 높이
 - 원본은 공개 고도 타일(SRTM 기반, 픽셀 약 30m, 1m 단위)이라 칸마다 ±3~4m 잡음이 있다 → 새 앱은 `smooth=1`로 둘레 약 200m를 가우스로 섞은 높이를 받는다 (우동디 data/terrain/grid-smooth, 직좌우 것은 그대로)
-- 수십 m 안의 짧은 비탈·계단·옹벽 높이 차는 원본에 없어서 못 살린다. 정확히 하려면 국토지리정보원 5m 수치표고모델(DEM)이 필요하다
+- 국토지리정보원 수치표고모델(DEM 5m)을 받은 동네는 그것을 쓴다: 서버에 `apt install -y gdal-bin` 후 `npm run dem:import -w server -- <폴더> [--srs EPSG:5186]`
+  → data/terrain/grid-dem (칸마다 101×101, 약 10m 간격). 있으면 smooth=1 요청에서 먼저 쓴다. DEM 밖 점은 다듬은 공개 고도로 채운다
+- 출처 표기: 국토지리정보원 (앱 정보 화면에 넣어야 한다)
 
 ## 건물 종류 (모든 모드)
 - OSM building 태그로 아파트·상가·오피스·주택·학교·공장·종교를 나눈다 (`npm run osm:extras -w server` → data/building-kinds, 풍경 타일에 `kinds=1`로 붙여 보낸다)

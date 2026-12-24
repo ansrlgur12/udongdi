@@ -11,6 +11,7 @@
     "osm:download": "tsx scripts/download-osm.ts",
     "osm:barriers": "node --max-old-space-size=4096 --import tsx scripts/build-barriers.ts",
     "osm:extras": "node --max-old-space-size=4096 --import tsx scripts/build-barriers.ts",
+    "dem:import": "node --import tsx scripts/import-dem.ts",
     "osm:tiles": "node --max-old-space-size=6144 --import tsx scripts/build-tiles.ts",
     "osm:shops": "node --max-old-space-size=6144 --env-file-if-exists=.env --import tsx scripts/build-shops.ts",
     "sbiz:shops": "node --env-file-if-exists=.env --import tsx scripts/build-sbiz.ts",
