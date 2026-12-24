@@ -64,7 +64,7 @@ export function addFacade(material: Material) {
 }
 
 const FACADE_GLSL = `
-if (vFace.z > 0.5) {
+if (vFace.z > 0.5 && vFaceDist < 230.0) {
   float len = vFace.z;
   float u = vFace.x;
   float h = vFace.y;
@@ -214,11 +214,13 @@ export function addRoadSurface(material: Material, surface: RoadSurface, halfWid
   vec2 cell = floor(q);
   vec2 f = fract(q);
   float near = 1.0 - smoothstep(25.0, 70.0, vRoadDist);
+  if (near > 0.0) {
   float mortar = (1.0 - smoothstep(0.0, 0.08, min(f.x, 1.0 - f.x))) + (1.0 - smoothstep(0.0, 0.14, min(f.y, 1.0 - f.y)));
   float rnd = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
   vec3 c = diffuseColor.rgb * (0.86 + 0.24 * rnd);
   c = mix(c, diffuseColor.rgb * 0.62, clamp(mortar, 0.0, 1.0) * 0.8);
   diffuseColor.rgb = mix(diffuseColor.rgb, c, near);
+  }
   // 등고선 (오르막이 보이게)
   float cy = vRoadW.y / 2.0;
   float fw = fwidth(cy);
@@ -227,11 +229,14 @@ export function addRoadSurface(material: Material, surface: RoadSurface, halfWid
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.6, (1.0 - min(dl, 1.0)) * fadeC);`
         : `
   // 아스팔트: 큰 얼룩과 잔 알갱이
-  vec2 g = floor(vRoadW.xz * 6.0);
-  float grain = fract(sin(dot(g, vec2(12.9898, 78.233))) * 43758.5453);
+  float near = 1.0 - smoothstep(30.0, 90.0, vRoadDist);
+  float grain = 0.5;
+  if (near > 0.0) {
+    vec2 g = floor(vRoadW.xz * 6.0);
+    grain = fract(sin(dot(g, vec2(12.9898, 78.233))) * 43758.5453);
+  }
   vec2 g2 = floor(vRoadW.xz / 6.0);
   float patchv = fract(sin(dot(g2, vec2(39.3468, 11.135))) * 24634.6345);
-  float near = 1.0 - smoothstep(30.0, 90.0, vRoadDist);
   diffuseColor.rgb *= mix(1.0, 0.95 + 0.07 * grain, near) * (0.94 + 0.08 * patchv);
   ${
     surface === 'asphaltMajor'

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler'
 import Svg, { Circle, G, Path, Polygon, Rect } from 'react-native-svg'
@@ -280,7 +280,7 @@ const MINI_REDRAW_M = 12
  * 건물·담은 북쪽이 위인 그림을 한 번 만들어 두고(12m 걸을 때마다 새로) 통째로 돌리기만 한다
  */
 function Minimap() {
-  useTick(200)
+  useTick(100)
   const g = useShooter.getState().game
   const barriers = useShooter((s) => s.barriers)
   const cache = useRef<{ g: unknown; ax: number; ay: number; d: string; fences: string } | null>(null)
@@ -323,11 +323,11 @@ function Minimap() {
   return (
     <View pointerEvents="none" style={styles.mini}>
       <View style={{ position: 'absolute', left: shift, top: shift, width: MINI_D, height: MINI_D, transform: [{ rotate: `${view.yaw}rad` }] }}>
-        <Svg width={MINI_D} height={MINI_D}>
-          <G transform={`translate(${ox.toFixed(1)} ${oy.toFixed(1)})`}>
-            <Path d={c.d} fill="#94a3b8" />
-            <Path d={c.fences} stroke="#fbbf24" strokeWidth={1.4} fill="none" />
-          </G>
+        {/* 건물·담 그림은 12m마다만 바뀐다: 움직임은 View 옮기기로 (그림을 다시 그리지 않게) */}
+        <View style={{ position: 'absolute', width: MINI_D, height: MINI_D, transform: [{ translateX: ox }, { translateY: oy }] }}>
+          <MiniStatic d={c.d} fences={c.fences} />
+        </View>
+        <Svg width={MINI_D} height={MINI_D} style={StyleSheet.absoluteFill}>
           {dots}
         </Svg>
       </View>
@@ -338,6 +338,15 @@ function Minimap() {
     </View>
   )
 }
+
+const MiniStatic = memo(function MiniStatic({ d, fences }: { d: string; fences: string }) {
+  return (
+    <Svg width={MINI_D} height={MINI_D}>
+      <Path d={d} fill="#94a3b8" />
+      <Path d={fences} stroke="#fbbf24" strokeWidth={1.4} fill="none" />
+    </Svg>
+  )
+})
 
 /** 미니맵 테두리에 북쪽 표시 위치 대신 간단히 바라보는 방위 */
 function northLabel(yaw: number) {

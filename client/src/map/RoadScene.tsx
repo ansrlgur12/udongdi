@@ -1,3 +1,4 @@
+import { LowResRender } from './LowResRender'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { Canvas } from '@react-three/fiber/native'
 import type { Point } from '@udongdi/shared/types'
@@ -157,6 +158,7 @@ export const RoadScene = memo(function RoadScene({ rig, picker, active }: Props)
   return (
     // 아이폰은 화면 밀도(3배)로 그려서 계단 현상이 거의 안 보인다. 멀티샘플링(4배)은 끈다 (축소했을 때 무거움)
     <Canvas style={CANVAS_STYLE} frameloop={active ? 'always' : 'never'} gl={GL_OPTIONS} camera={CAMERA} onCreated={onGlCreated}>
+      <LowResRender />
       <DayNight />
       <FarGround />
       <FarSea rig={rig} />
